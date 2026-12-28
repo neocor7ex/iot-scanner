@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=IoT Scanner
+Comment=Launch IoT Scanner
+Exec=bash -c "p=\\$1; p=\\${p#file://}; p=\\${p//%%20/ }; d=\\$(dirname \\"\\${p:-.}\\"); cd \\"\\$d\\" && exec bash ./IoT-Scanner.sh" _ %k
+Icon=network-wired
+Terminal=true
+Categories=Network;Development;Utility;
+StartupNotify=true

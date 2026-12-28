@@ -1,0 +1,117 @@
+name: Build & Release (Windows / Ubuntu / Raspberry Pi)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build-tauri:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            args: "--target x86_64-unknown-linux-gnu --bundles deb,appimage"
+            artifact_name: iot-scanner-linux-x64-portable
+            release_asset_name: iot-scanner-linux-x64
+          - platform: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            args: "--target aarch64-unknown-linux-gnu --bundles deb"
+            artifact_name: iot-scanner-linux-arm64-portable
+            release_asset_name: iot-scanner-linux-arm64
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            args: "--target x86_64-pc-windows-msvc --bundles msi,nsis"
+            artifact_name: iot-scanner-windows-x64-portable
+            release_asset_name: iot-scanner-windows-x64.exe
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install Rust Stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --target "${{ matrix.target }}"
+          rustup default stable
+
+      - name: Cache Rust Build
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Linux Dependencies (WebKitGTK & OpenSSL)
+        if: startsWith(matrix.platform, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libssl-dev pkg-config
+
+      - name: Install Frontend Dependencies
+        run: npm ci
+
+      - name: Build Tauri Bundle
+        id: tauri
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "IoT Scanner v__VERSION__"
+          releaseBody: "Cross-platform native release: installers (.msi, -setup.exe, .deb, .AppImage) & portable binaries (Windows x64, Linux x64/ARM64)."
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      - name: Prepare Portable Binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p portable release-assets
+          TARGET_DIR="src-tauri/target/${{ matrix.target }}/release"
+          if [[ "${{ matrix.platform }}" == windows* ]]; then
+            cp "$TARGET_DIR/iot-scanner.exe" "portable/iot-scanner.exe"
+            cp "$TARGET_DIR/iot-scanner.exe" "release-assets/${{ matrix.release_asset_name }}"
+          else
+            cp "$TARGET_DIR/iot-scanner" "portable/iot-scanner"
+            chmod +x "portable/iot-scanner"
+            cp "portable/iot-scanner" "release-assets/${{ matrix.release_asset_name }}"
+          fi
+
+      - name: Upload Portable Artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: portable/
+          if-no-files-found: error
+
+      - name: Attach Portable Asset to Release
+        if: steps.tauri.outputs.releaseId != ''
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ steps.tauri.outputs.releaseId }}
+          RELEASE_UPLOAD_URL: ${{ steps.tauri.outputs.releaseUploadUrl }}
+          ASSET_NAME: ${{ matrix.release_asset_name }}
+        run: |
+          set -euo pipefail
+          ASSET_PATH="release-assets/$ASSET_NAME"
+          EXISTING_ID="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq ".[] | select(.name == \"$ASSET_NAME\") | .id" | head -n1 || true)"
+          if [ -n "$EXISTING_ID" ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets/$EXISTING_ID"
+          fi
+          UPLOAD_URL="${RELEASE_UPLOAD_URL%\{*}"
+          curl --fail-with-body -sS -X POST \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H "Content-Type: application/octet-stream" \
+            --data-binary "@$ASSET_PATH" \
+            "${UPLOAD_URL}?name=${ASSET_NAME}" >/dev/null

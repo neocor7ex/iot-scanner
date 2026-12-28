@@ -1,0 +1,319 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { TabId, downloadJson, parsePorts, toStr } from "./common";
+
+interface ServiceHit {
+  host: string;
+  port: number;
+  service: string;
+  detail: string;
+  verified: boolean;
+}
+
+interface BacnetDevice {
+  address: string;
+  device_instance: number;
+  max_apdu: number;
+  segmentation: string;
+  vendor_id: number;
+}
+
+interface SsdpDevice {
+  address: string;
+  server: string;
+  location: string;
+  st: string;
+  usn: string;
+}
+
+export default function DiscoveryPanel({
+  toast,
+  onOpenProtocol,
+}: {
+  toast: (m: string) => void;
+  onOpenProtocol: (tab: TabId, host: string, port: number) => void;
+}) {
+  const [target, setTarget] = useState("127.0.0.1");
+  const [portsText, setPortsText] = useState(
+    "80,102,443,502,1880,1883,2404,4840,5020,5672,8080,8099,8883,20000,44818"
+  );
+  const [timeoutMs, setTimeoutMs] = useState(600);
+  const [scanning, setScanning] = useState(false);
+  const [hits, setHits] = useState<ServiceHit[] | null>(null);
+
+  const [bacTarget, setBacTarget] = useState("255.255.255.255");
+  const [bacPort, setBacPort] = useState(47808);
+  const [bacBusy, setBacBusy] = useState(false);
+  const [bacDevs, setBacDevs] = useState<BacnetDevice[] | null>(null);
+
+  const [ssdpBusy, setSsdpBusy] = useState(false);
+  const [ssdpDevs, setSsdpDevs] = useState<SsdpDevice[] | null>(null);
+
+  const runTcpScan = async () => {
+    setScanning(true);
+    setHits(null);
+    try {
+      const res = await invoke<ServiceHit[]>("iot_scan", {
+        target,
+        ports: parsePorts(portsText),
+        connectTimeoutMs: timeoutMs,
+      });
+      setHits(res);
+      toast(`Pemindaian selesai: ${res.length} layanan IoT ditemukan.`);
+    } catch (e) {
+      toast(toStr(e));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const runBacnet = async () => {
+    setBacBusy(true);
+    setBacDevs(null);
+    try {
+      const res = await invoke<BacnetDevice[]>("bacnet_whois", {
+        target: bacTarget,
+        port: bacPort,
+        timeoutMs: 2500,
+      });
+      setBacDevs(res);
+      toast(`BACnet Who-Is selesai: ${res.length} perangkat I-Am.`);
+    } catch (e) {
+      toast(toStr(e));
+    } finally {
+      setBacBusy(false);
+    }
+  };
+
+  const runSsdp = async () => {
+    setSsdpBusy(true);
+    setSsdpDevs(null);
+    try {
+      const res = await invoke<SsdpDevice[]>("ssdp_discover", { timeoutMs: 2500 });
+      setSsdpDevs(res);
+      toast(`SSDP M-SEARCH selesai: ${res.length} perangkat UPnP/IoT merespons.`);
+    } catch (e) {
+      toast(toStr(e));
+    } finally {
+      setSsdpBusy(false);
+    }
+  };
+
+  const mapTab = (h: ServiceHit): { tab: TabId; label: string } | null => {
+    if (h.port === 4840 || h.port === 4841 || h.service.includes("OPC UA")) {
+      return { tab: "opc", label: "Buka di OPC UA" };
+    }
+    if (h.port === 1883 || h.port === 8883 || h.service.includes("MQTT")) {
+      return { tab: "mqtt", label: "Buka di MQTT" };
+    }
+    if (h.port === 502 || h.port === 5020 || h.service.includes("Modbus")) {
+      return { tab: "modbus", label: "Buka di Modbus" };
+    }
+    if ([80, 443, 1880, 8080, 8099, 8443].includes(h.port) || h.service.includes("HTTP")) {
+      return { tab: "rest", label: "Buka di REST" };
+    }
+    return null;
+  };
+
+  return (
+    <main className="main-content">
+      <section className="card">
+        <div className="card-header-row">
+          <div>
+            <h2>Multi-Protocol IoT Network Scanner</h2>
+            <p className="help-text" style={{ marginBottom: 0 }}>
+              Memindai port protokol industri & IoT (OPC UA, MQTT, Modbus, S7comm, EtherNet/IP,
+              DNP3, IEC-104, AMQP, HTTP/REST) disertai verifikasi fingerprint aktif.
+            </p>
+          </div>
+          <button
+            className="btn-ghost"
+            disabled={!hits?.length}
+            onClick={() => downloadJson("iot-discovery.json", hits)}
+          >
+            Export JSON
+          </button>
+        </div>
+
+        <div className="url-bar">
+          <input
+            type="text"
+            style={{ width: 240 }}
+            value={target}
+            onChange={(e) => setTarget(e.target.value)}
+            placeholder="127.0.0.1 atau 192.168.1.0/24"
+          />
+          <input
+            type="text"
+            className="url-input"
+            value={portsText}
+            onChange={(e) => setPortsText(e.target.value)}
+          />
+          <input
+            type="number"
+            style={{ width: 100 }}
+            value={timeoutMs}
+            min={200}
+            step={100}
+            onChange={(e) => setTimeoutMs(Number(e.target.value))}
+            title="Timeout (ms)"
+          />
+          <button className="btn-primary btn-run" disabled={scanning} onClick={runTcpScan}>
+            {scanning ? "Memindai..." : "Scan Layanan IoT"}
+          </button>
+        </div>
+
+        {hits && hits.length === 0 && (
+          <div className="empty-state">Tidak ditemukan port layanan IoT yang terbuka.</div>
+        )}
+        {hits && hits.length > 0 && (
+          <div className="table-wrapper">
+            <table className="ua-table">
+              <thead>
+                <tr>
+                  <th>Host</th>
+                  <th>Port</th>
+                  <th>Protokol / Layanan</th>
+                  <th>Verifikasi</th>
+                  <th>Detail Fingerprint</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                {hits.map((h) => {
+                  const action = mapTab(h);
+                  return (
+                    <tr key={`${h.host}:${h.port}`}>
+                      <td className="mono-small">{h.host}</td>
+                      <td className="mono-small">{h.port}</td>
+                      <td>
+                        <strong>{h.service}</strong>
+                      </td>
+                      <td>
+                        <span className={`badge ${h.verified ? "status-alive" : "status-warn"}`}>
+                          {h.verified ? "VERIFIED" : "PORT OPEN"}
+                        </span>
+                      </td>
+                      <td className="mono-small">{h.detail}</td>
+                      <td>
+                        {action && (
+                          <button
+                            className="btn-xs btn-primary"
+                            onClick={() => onOpenProtocol(action.tab, h.host, h.port)}
+                          >
+                            {action.label}
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <div className="results-split">
+        <section className="card">
+          <div className="card-header-row">
+            <div>
+              <h3>BACnet/IP Discovery (UDP Who-Is / I-Am)</h3>
+              <p className="help-text" style={{ marginBottom: 0 }}>
+                Standar gedung pintar & HVAC (port UDP 47808).
+              </p>
+            </div>
+          </div>
+          <div className="url-bar">
+            <input
+              type="text"
+              className="url-input"
+              value={bacTarget}
+              onChange={(e) => setBacTarget(e.target.value)}
+              placeholder="192.168.1.255 atau IP perangkat"
+            />
+            <input
+              type="number"
+              style={{ width: 100 }}
+              value={bacPort}
+              onChange={(e) => setBacPort(Number(e.target.value))}
+            />
+            <button className="btn-secondary" disabled={bacBusy} onClick={runBacnet}>
+              {bacBusy ? "Menunggu I-Am..." : "Kirim Who-Is"}
+            </button>
+          </div>
+          {bacDevs &&
+            (bacDevs.length === 0 ? (
+              <div className="empty-state">Tidak ada balasan BACnet I-Am.</div>
+            ) : (
+              <div className="table-wrapper">
+                <table className="ua-table">
+                  <thead>
+                    <tr>
+                      <th>Alamat</th>
+                      <th>Device ID</th>
+                      <th>Vendor ID</th>
+                      <th>Max APDU</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bacDevs.map((d) => (
+                      <tr key={`${d.address}-${d.device_instance}`}>
+                        <td className="mono-small">{d.address}</td>
+                        <td>
+                          <strong>#{d.device_instance}</strong>
+                        </td>
+                        <td>{d.vendor_id}</td>
+                        <td>{d.max_apdu}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+        </section>
+
+        <section className="card">
+          <div className="card-header-row">
+            <div>
+              <h3>SSDP / UPnP LAN Discovery (UDP 1900)</h3>
+              <p className="help-text" style={{ marginBottom: 0 }}>
+                Menemukan gateway IoT, IP camera, dan router pintar di jaringan lokal.
+              </p>
+            </div>
+            <button className="btn-secondary" disabled={ssdpBusy} onClick={runSsdp}>
+              {ssdpBusy ? "Mencari..." : "Mulai SSDP M-SEARCH"}
+            </button>
+          </div>
+          {ssdpDevs &&
+            (ssdpDevs.length === 0 ? (
+              <div className="empty-state">Tidak ada perangkat UPnP/SSDP yang merespons.</div>
+            ) : (
+              <div className="table-wrapper" style={{ maxHeight: 260, overflowY: "auto" }}>
+                <table className="ua-table">
+                  <thead>
+                    <tr>
+                      <th>IP</th>
+                      <th>Server</th>
+                      <th>Target (ST)</th>
+                      <th>Location</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ssdpDevs.map((d, i) => (
+                      <tr key={i}>
+                        <td className="mono-small">{d.address}</td>
+                        <td className="mono-small">{d.server || "-"}</td>
+                        <td className="mono-small">{d.st}</td>
+                        <td className="mono-small">{d.location}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ))}
+        </section>
+      </div>
+    </main>
+  );
+}

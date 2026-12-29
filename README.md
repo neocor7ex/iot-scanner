@@ -7,7 +7,10 @@
 
 One desktop app to find, identify and talk to industrial and IoT devices. It replaces a pile of single-protocol tools when commissioning, troubleshooting or auditing an OT network.
 
-![Network scan results](docs/discovery.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/discovery-light.png">
+  <img src="docs/discovery-dark.png" alt="Network scan results">
+</picture>
 
 <sub>Screenshots use sample data and documentation-only IP addresses. The interface is currently in Indonesian.</sub>
 
@@ -41,6 +44,7 @@ The scanner identifies services from **what they answer**, not just the port num
 - **Near-zero idle cost.** Idle CPU went from about 15% to 0.3% of one core on a Windows 11 laptop, measured across the app and its WebView2 processes.
 - **Bounded memory under load.** MQTT messages are pulled in batches from a capped buffer. The UI was exercised with a simulated 1,500 messages/s across 1,200 topics.
 - **Tested against real protocol servers.** Integration tests run the client code against live OPC UA, MQTT, Modbus, CoAP and HTTP servers in CI, not only against mocks.
+- **Readable on the shop floor.** Light, dark and automatic themes from the header. Red is reserved for faults, so an OFF coil or an idle connection stays neutral.
 - **Cautious with equipment.** OPC UA writes and retained MQTT messages need confirmation. Unknown OPC UA server certificates are rejected until the user trusts them. Private keys stay in the user's own data folder.
 
 ## Architecture

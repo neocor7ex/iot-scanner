@@ -291,7 +291,7 @@ export default function ModbusPanel({
                           <tr key={idx}>
                             <td className="mono-small">{result.address + idx}</td>
                             <td>
-                              <span className={`badge ${b ? "status-alive" : "status-dead"}`}>
+                              <span className={`badge ${b ? "status-alive" : "status-idle"}`}>
                                 {b ? "ON (1)" : "OFF (0)"}
                               </span>
                             </td>

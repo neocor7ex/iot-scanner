@@ -4,7 +4,10 @@
 
 Scanner dan client desktop untuk perangkat IoT/OT: OPC UA, MQTT, Modbus TCP, REST/HTTP, CoAP, BACnet/IP, dan SSDP. Dibuat dengan Rust dan Tauri.
 
-![Hasil scan jaringan](docs/discovery.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/discovery-light.png">
+  <img src="docs/discovery-dark.png" alt="Hasil scan jaringan">
+</picture>
 
 ## Platform yang didukung
 

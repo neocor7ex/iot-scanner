@@ -52,7 +52,10 @@ const TopicRow = memo(function TopicRow({
   return (
     <tr className="clickable-row" onClick={() => onPick(topic)}>
       <td className="mono-small">
-        {topic} {info.retain && <span className="badge status-warn">retain</span>}
+        <button type="button" className="cell-btn" title="Pakai sebagai topic publish">
+          {topic}
+        </button>{" "}
+        {info.retain && <span className="badge status-warn">retain</span>}
       </td>
       <td>
         <strong>{info.payload.slice(0, 160)}</strong>
@@ -343,7 +346,7 @@ export default function MqttPanel({
         <div className="card-header-row">
           <h2>
             MQTT Client{" "}
-            <span className={`badge ${status?.connected ? "status-alive" : status ? "status-warn" : "status-dead"}`}>
+            <span className={`badge ${status?.connected ? "status-alive" : status ? "status-warn" : "status-idle"}`}>
               {status ? (status.connected ? `Terhubung: ${status.label}` : "Menyambung ulang...") : "Tidak terhubung"}
             </span>
           </h2>
@@ -408,11 +411,11 @@ export default function MqttPanel({
             <div className="sim-mini-badges">
               {subs.length === 0 && <span>Belum ada subscription</span>}
               {subs.map(([t, qos]) => (
-                <span key={t}>
-                  {t} (QoS {qos}){" "}
-                  <a style={{ cursor: "pointer", color: "#fca5a5" }} onClick={() => unsubscribe(t)}>
+                <span key={t} className="sub-chip">
+                  {t} (QoS {qos})
+                  <button type="button" aria-label={`Berhenti subscribe ${t}`} title="Unsubscribe" onClick={() => unsubscribe(t)}>
                     ✕
-                  </a>
+                  </button>
                 </span>
               ))}
             </div>

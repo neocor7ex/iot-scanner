@@ -354,16 +354,25 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
           className={`tree-row ${selected?.node_id === n.node_id ? "selected-row" : ""}`}
           style={{ paddingLeft: 8 + depth * 16 }}
         >
-          <span
+          <button
+            type="button"
             className="tree-toggle"
-            onClick={() => n.has_children && toggleNode(n)}
+            disabled={!n.has_children}
+            aria-expanded={n.has_children ? !!n.expanded : undefined}
+            aria-label={`${n.expanded ? "Tutup" : "Buka"} ${n.display_name}`}
+            onClick={() => toggleNode(n)}
           >
             {n.has_children ? (n.loading ? "…" : n.expanded ? "▾" : "▸") : "•"}
-          </span>
-          <span className="tree-label" onClick={() => selectNode(n)}>
-            <span className={`badge node-${n.node_class}`}>{n.node_class}</span>{" "}
+          </button>
+          <button
+            type="button"
+            className="tree-label"
+            aria-pressed={selected?.node_id === n.node_id}
+            onClick={() => selectNode(n)}
+          >
             {n.display_name}
-          </span>
+            <span className="node-class">{n.node_class}</span>
+          </button>
         </div>
         {n.expanded && n.children && renderTree(n.children, depth + 1)}
       </div>
@@ -378,7 +387,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
         <div className="card-header-row">
           <h2>
             OPC UA Client{" "}
-            <span className={`badge ${connected ? "status-alive" : "status-dead"}`}>
+            <span className={`badge ${connected ? "status-alive" : "status-idle"}`}>
               {connected ? `Terhubung: ${connected}` : "Tidak terhubung"}
             </span>
           </h2>

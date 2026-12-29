@@ -154,7 +154,19 @@ fn discovery_pki_dir() -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn build_client(trust: bool, pki: PathBuf) -> Result<opcua::client::Client, String> {
+/// Pemakaian pertama membuat kunci RSA (bisa makan beberapa detik di perangkat lambat), jadi dikerjakan
+/// di thread terpisah supaya scan lain tidak tertahan. Lock mencegah dua scan membuat kunci bersamaan.
+async fn build_client(trust: bool, pki: PathBuf) -> Result<opcua::client::Client, String> {
+    static LOCK: StdMutex<()> = StdMutex::new(());
+    tokio::task::spawn_blocking(move || {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        build_client_blocking(trust, pki)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn build_client_blocking(trust: bool, pki: PathBuf) -> Result<opcua::client::Client, String> {
     ClientBuilder::new()
         .application_name("IoT Scanner")
         .application_uri("urn:iot-scanner:client")
@@ -193,7 +205,7 @@ fn endpoint_to_info(e: &EndpointDescription) -> OpcEndpoint {
 }
 
 pub(crate) async fn discover(url: &str) -> Result<Vec<EndpointDescription>, String> {
-    let client = build_client(true, discovery_pki_dir()?)?;
+    let client = build_client(true, discovery_pki_dir()?).await?;
     client
         .get_endpoints(url, &[], &[])
         .await
@@ -243,7 +255,7 @@ async fn connect_session(
         clear_rejected(&pki);
     }
 
-    let mut client = build_client(trust, pki.clone())?;
+    let mut client = build_client(trust, pki.clone()).await?;
     let (session, event_loop) = tokio::time::timeout(
         Duration::from_secs(10),
         client.connect_to_matching_endpoint(endpoint, identity),

@@ -23,7 +23,7 @@ One desktop app to find, identify and talk to industrial and IoT devices. It rep
 | **Modbus TCP** | Read coils, inputs and registers (FC 01–04), device identification (FC 43), unit ID scan. Read-only by design |
 | **REST / HTTP** | Request builder, authentication, common IoT endpoint probe |
 | **CoAP** | GET / PUT / POST / DELETE, resource discovery, multicast discovery |
-| **Discovery** | TCP scan with protocol fingerprinting, BACnet/IP Who-Is, SSDP / UPnP |
+| **Discovery** | TCP scan with protocol fingerprinting, Mitsubishi CPU model over MC Protocol / SLMP (1E and 3E frames, TCP and UDP, read-only), EtherNet/IP identity, BACnet/IP Who-Is, SSDP / UPnP |
 
 The scanner identifies services from **what they answer**, not just the port number. A Modbus device on port 5020 is reported as Modbus; an open port that cannot be confirmed is marked as unverified.
 
@@ -88,7 +88,7 @@ Integration tests need the servers in `tools/`: run `pip install -r tools/requir
 
 ## Project status
 
-Version 0.1.0. Verified on Windows 11 and against software protocol servers. It has **not yet been validated on physical PLCs**, so try it on a test bench before using it near production equipment.
+Version 0.1.1. Verified on Windows 11 and against software protocol servers. It has **not yet been validated on physical PLCs**, so try it on a test bench before using it near production equipment.
 
 ## Responsible use
 

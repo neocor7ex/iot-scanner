@@ -2,10 +2,11 @@
 //! TCP port scan port IoT populer + fingerprint ringan, BACnet/IP Who-Is, dan SSDP/UPnP.
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -27,6 +28,10 @@ const IOT_PORTS: &[(u16, &str)] = &[
     (2404, "IEC 60870-5-104"),
     (4840, "OPC UA"),
     (4841, "OPC UA (alt)"),
+    (5007, "Mitsubishi MELSOFT"),
+    (5008, "Mitsubishi MELSOFT"),
+    (5010, "Mitsubishi MC Protocol"),
+    (5562, "Mitsubishi MELSOFT"),
     (5672, "AMQP"),
     (8080, "HTTP (alt)"),
     (8443, "HTTPS (alt)"),
@@ -121,6 +126,8 @@ enum Probe {
     Mqtt,
     Modbus,
     Amqp,
+    Melsec,
+    EnIp,
 }
 
 /// Urutan probe: protokol yang lazim di port tersebut dicoba lebih dulu,
@@ -128,16 +135,20 @@ enum Probe {
 fn probe_order(port: u16) -> Vec<Probe> {
     use Probe::*;
     let hint: &[Probe] = match port {
-        80 | 1880 | 8080 | 8000 | 8081 | 8088 => &[Http],
+        80 | 1880 | 8080 | 8000 | 8081 | 8088 | 8099 => &[Http],
         443 | 8443 => &[Https],
         4840 | 4841 | 48010 | 48020 => &[OpcUa],
         1883 => &[Mqtt],
         502 | 503 | 5020 => &[Modbus],
         5672 => &[Amqp],
-        _ => &[],
+        44818 => &[EnIp],
+        102 | 2404 | 8883 | 20000 => &[], // protokol lain yang sudah dikenal dari nomor port
+        // Port lain: di jaringan OT kemungkinan besar PLC, dan nomor port MC Protocol bebas diatur.
+        // Perintah baca yang sah dicoba dulu supaya PLC tidak menerima data HTTP/MQTT yang asing.
+        _ => &[Melsec],
     };
     let mut out: Vec<Probe> = hint.to_vec();
-    for p in [Http, OpcUa, Mqtt, Modbus] {
+    for p in [Http, OpcUa, Mqtt, Modbus, Melsec] {
         if !out.contains(&p) {
             out.push(p);
         }
@@ -182,6 +193,265 @@ async fn amqp_probe(host: &str, port: u16, tmo: Duration) -> bool {
     &r == b"AMQP" || r[0] == 0x01 // 0x01 = frame METHOD (Connection.Start)
 }
 
+/// Port TCP bawaan MELSOFT (GX Works) di PLC Mitsubishi. Port ini TIDAK dikirimi data apa pun:
+/// CPU seri Q lama bisa hang bila menerima byte tertentu di port 5007 (CVE-2019-6535).
+fn melsoft_port(port: u16) -> Option<&'static str> {
+    match port {
+        5007 | 5008 => Some("iQ-R / Q / L"),
+        5562 => Some("iQ-F (FX5)"),
+        _ => None,
+    }
+}
+
+/// Frame MC Protocol yang dicoba. Semuanya hanya membaca nama model CPU.
+/// Jangan pernah mengirim 1E 13h/14h atau 3E 1001h/1002h: itu remote RUN/STOP.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum McFrame {
+    /// Frame 1E (FX3U-ENET, seri A), perintah 15h "PLC model name read".
+    E1Bin,
+    E1Ascii,
+    /// Frame 3E / SLMP (FX5, Q, L, iQ-R), perintah 0101h "Read Type Name".
+    E3Bin,
+    E3Ascii,
+}
+
+impl McFrame {
+    fn request(self) -> &'static [u8] {
+        match self {
+            McFrame::E1Bin => &[0x15, 0xFF, 0x0A, 0x00], // command, PC No., timer (x250 ms)
+            McFrame::E1Ascii => b"15FF000A",
+            McFrame::E3Bin => &[
+                0x50, 0x00, 0x00, 0xFF, 0xFF, 0x03, 0x00, // subheader, network, PC, module I/O, station
+                0x06, 0x00, 0x04, 0x00, // panjang data, timer
+                0x01, 0x01, 0x00, 0x00, // command 0101, subcommand 0000
+            ],
+            McFrame::E3Ascii => b"500000FF03FF00000C000401010000",
+        }
+    }
+}
+
+fn mc_1e_model(code: u8) -> String {
+    match code {
+        0xF3 => "FX3U / FX3UC".into(),
+        0xF4 => "FX3G".into(),
+        c => format!("kode model {c:02X}h"),
+    }
+}
+
+fn mc_3e_detail(end: u16, name: &[u8]) -> String {
+    let name: String = name.iter().map(|b| *b as char).filter(|c| c.is_ascii_graphic() || *c == ' ').collect();
+    match (end, name.trim()) {
+        (0, "") => "CPU merespons tanpa nama model".into(),
+        (0, n) => format!("CPU: {n}"),
+        (e, _) => format!("PLC merespons kode error {e:04X}h"),
+    }
+}
+
+/// Baca jawaban PLC. Ok(None) = jawabannya bukan MC Protocol, Err = koneksi putus atau diam.
+async fn mc_reply(s: &mut (impl AsyncRead + Unpin), f: McFrame) -> std::io::Result<Option<String>> {
+    let hex = |b: &[u8]| std::str::from_utf8(b).ok().and_then(|t| u16::from_str_radix(t, 16).ok());
+    match f {
+        McFrame::E1Bin | McFrame::E1Ascii => {
+            // jawaban: 95h, complete code, lalu kode model + 00h bila complete code 00h
+            let w = if f == McFrame::E1Bin { 1 } else { 2 };
+            let val = |b: &[u8]| if w == 1 { Some(b[0] as u16) } else { hex(b) };
+            let mut b = [0u8; 4];
+            s.read_exact(&mut b[..2 * w]).await?;
+            let (sub, end) = (val(&b[..w]), val(&b[w..2 * w]));
+            if sub != Some(0x95) {
+                return Ok(None);
+            }
+            match end {
+                Some(0) => {
+                    s.read_exact(&mut b[..2 * w]).await?;
+                    Ok(match (val(&b[..w]), val(&b[w..2 * w])) {
+                        (Some(c), Some(0)) => Some(format!("CPU: {}", mc_1e_model(c as u8))),
+                        _ => None,
+                    })
+                }
+                Some(e @ 0x50..=0x60) => Ok(Some(format!("PLC merespons kode error {e:02X}h"))),
+                _ => Ok(None),
+            }
+        }
+        McFrame::E3Bin => {
+            let mut h = [0u8; 11];
+            s.read_exact(&mut h).await?;
+            if h[..2] != [0xD0, 0x00] || h[3..7] != [0xFF, 0xFF, 0x03, 0x00] {
+                return Ok(None);
+            }
+            let (len, end) = (u16::from_le_bytes([h[7], h[8]]), u16::from_le_bytes([h[9], h[10]]));
+            let mut name = [0u8; 16];
+            if end == 0 && len >= 18 {
+                s.read_exact(&mut name).await?;
+            }
+            Ok(Some(mc_3e_detail(end, &name)))
+        }
+        McFrame::E3Ascii => {
+            let mut h = [0u8; 22];
+            s.read_exact(&mut h).await?;
+            let (Some(len), Some(end), b"D000") = (hex(&h[14..18]), hex(&h[18..22]), &h[..4]) else {
+                return Ok(None);
+            };
+            let mut name = [0u8; 16];
+            if end == 0 && len >= 20 {
+                s.read_exact(&mut name).await?;
+            }
+            Ok(Some(mc_3e_detail(end, &name)))
+        }
+    }
+}
+
+/// Satu port MC Protocol biasanya hanya menerima satu koneksi, dan koneksi dari pemeriksaan
+/// sebelumnya mungkin belum dilepas PLC. Koneksi yang ditolak atau diputus dicoba lagi sebentar.
+async fn mc_try(host: &str, port: u16, tmo: Duration, f: McFrame) -> Option<String> {
+    for _ in 0..4 {
+        if let Ok(Ok(mut s)) = timeout(tmo, TcpStream::connect((host, port))).await {
+            if s.write_all(f.request()).await.is_ok() {
+                match timeout(tmo, mc_reply(&mut s, f)).await {
+                    Ok(Ok(r)) => return r,
+                    Ok(Err(_)) => {} // diputus: ulangi
+                    Err(_) => return None,
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    None
+}
+
+const MC_FRAMES: [(McFrame, &str); 4] = [
+    (McFrame::E1Bin, "Frame 1E biner"),
+    (McFrame::E3Bin, "Frame 3E (SLMP) biner"),
+    (McFrame::E1Ascii, "Frame 1E ASCII"),
+    (McFrame::E3Ascii, "Frame 3E (SLMP) ASCII"),
+];
+const MC_SERVICE: &str = "Mitsubishi MC Protocol";
+
+/// Nama model sudah terbaca. Seri Q bisa menjawab 1E hanya dengan kode angka atau error;
+/// dalam kasus itu frame berikutnya tetap dicoba untuk mendapatkan nama lengkapnya.
+fn mc_named(detail: &str) -> bool {
+    detail.starts_with("CPU: ") && !detail.contains("kode model")
+}
+
+/// PLC menjawab di akhir siklus scan program, jadi batas waktunya tidak boleh terlalu pendek.
+fn mc_timeout(tmo: Duration) -> Duration {
+    tmo.max(Duration::from_millis(1000))
+}
+
+async fn melsec_probe(host: &str, port: u16, tmo: Duration) -> Option<(String, String)> {
+    let mut best = None;
+    for (f, frame) in MC_FRAMES {
+        if let Some(d) = mc_try(host, port, mc_timeout(tmo), f).await {
+            let hit = Some((MC_SERVICE.to_string(), format!("{d} | {frame}")));
+            if mc_named(&d) {
+                return hit;
+            }
+            best = best.or(hit);
+        }
+    }
+    best
+}
+
+/// Port yang juga dicoba lewat UDP: port bebas saja. Port sistem MELSOFT (5006-5008, 5549-5569)
+/// dan port milik protokol lain tidak dikirimi data.
+fn mc_udp_port(port: u16) -> bool {
+    probe_order(port).first() == Some(&Probe::Melsec) && !matches!(port, 5006..=5008 | 5549..=5569)
+}
+
+/// MC Protocol lewat UDP. Satu socket untuk semua target: tiap frame dikirim ke semuanya lalu
+/// jawaban dikumpulkan bersama, sehingga lama scan tidak bergantung pada jumlah alamat.
+async fn melsec_udp(hosts: &[String], ports: &[u16], tmo: Duration) -> Vec<ServiceHit> {
+    let ports: Vec<u16> = ports.iter().copied().filter(|p| mc_udp_port(*p)).collect();
+    let mut targets: HashMap<SocketAddr, String> = HashMap::new();
+    for h in hosts {
+        let ip = match h.parse::<std::net::IpAddr>() {
+            Ok(ip) => Some(ip),
+            Err(_) if ports.is_empty() => None,
+            Err(_) => tokio::net::lookup_host((h.as_str(), 0)).await.ok().and_then(|mut a| a.find(|a| a.is_ipv4())).map(|a| a.ip()),
+        };
+        if let Some(ip) = ip.filter(|ip| ip.is_ipv4()) {
+            targets.extend(ports.iter().map(|p| (SocketAddr::new(ip, *p), h.clone())));
+        }
+    }
+    let mut found: HashMap<SocketAddr, (String, bool)> = HashMap::new();
+    let Ok(sock) = UdpSocket::bind("0.0.0.0:0").await else { return Vec::new() };
+    let mut buf = [0u8; 2048];
+    for (f, frame) in MC_FRAMES {
+        let mut waiting = 0;
+        for addr in targets.keys().filter(|a| !found.get(a).is_some_and(|x| x.1)) {
+            // di Windows, error dari host lain bisa muncul saat mengirim: ulangi sekali
+            if sock.send_to(f.request(), addr).await.is_err() {
+                let _ = sock.send_to(f.request(), addr).await;
+            }
+            waiting += 1;
+            if waiting % 64 == 0 {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        }
+        let deadline = Instant::now() + mc_timeout(tmo);
+        while waiting > 0 {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match timeout(left, sock.recv_from(&mut buf)).await {
+                Ok(Ok((n, from))) if targets.contains_key(&from) => {
+                    if let Ok(Some(d)) = mc_reply(&mut &buf[..n], f).await {
+                        let named = mc_named(&d);
+                        if named || !found.contains_key(&from) {
+                            found.insert(from, (format!("{d} | {frame} | UDP"), named));
+                        }
+                        waiting -= 1;
+                    }
+                }
+                Ok(Ok(_)) => {}
+                Ok(Err(e)) if is_udp_reset(&e) => {}
+                _ => break,
+            }
+        }
+    }
+    found
+        .into_iter()
+        .map(|(a, (detail, _))| ServiceHit {
+            host: targets[&a].clone(),
+            port: a.port(),
+            service: MC_SERVICE.into(),
+            detail,
+            verified: true,
+        })
+        .collect()
+}
+
+/// EtherNet/IP List Identity (63h): membaca vendor dan nama produk tanpa membuka sesi.
+fn parse_enip(d: &[u8]) -> Option<String> {
+    let u16le = |i: usize| Some(u16::from_le_bytes([*d.get(i)?, *d.get(i + 1)?]));
+    if u16le(0)? != 0x63 || u16le(26)? != 0x0C {
+        return None;
+    }
+    let vendor = match u16le(48)? {
+        1 => "Rockwell Automation / Allen-Bradley".to_string(),
+        47 => "Omron".to_string(),
+        161 => "Mitsubishi Electric".to_string(),
+        v => format!("Vendor ID {v}"),
+    };
+    let n = *d.get(62)? as usize;
+    let name: String = d.get(63..63 + n)?.iter().map(|b| *b as char).filter(|c| c.is_ascii_graphic() || *c == ' ').collect();
+    Some(format!("{vendor} | {} | rev {}.{}", name.trim(), d[54], d[55]))
+}
+
+async fn enip_probe(host: &str, port: u16, tmo: Duration) -> Option<String> {
+    let mut s = timeout(tmo, TcpStream::connect((host, port))).await.ok()?.ok()?;
+    let mut req = [0u8; 24];
+    req[0] = 0x63;
+    s.write_all(&req).await.ok()?;
+    let mut d = vec![0u8; 24];
+    timeout(tmo, s.read_exact(&mut d)).await.ok()?.ok()?;
+    let len = u16::from_le_bytes([d[2], d[3]]) as usize;
+    if d[0] != 0x63 || d[1] != 0 || len > 1024 {
+        return None;
+    }
+    d.resize(24 + len, 0);
+    timeout(tmo, s.read_exact(&mut d[24..])).await.ok()?.ok()?;
+    parse_enip(&d)
+}
+
 async fn run_probe(p: Probe, host: &str, port: u16, tmo: Duration) -> Option<(String, String)> {
     match p {
         Probe::Http | Probe::Https => {
@@ -223,10 +493,21 @@ async fn run_probe(p: Probe, host: &str, port: u16, tmo: Duration) -> Option<(St
         Probe::Amqp => amqp_probe(host, port, tmo)
             .await
             .then(|| ("AMQP".into(), "Broker AMQP 0-9-1 merespons".into())),
+        Probe::Melsec => melsec_probe(host, port, tmo).await,
+        Probe::EnIp => enip_probe(host, port, tmo).await.map(|d| ("EtherNet/IP".into(), d)),
     }
 }
 
 async fn fingerprint(host: &str, port: u16, tmo: Duration) -> ServiceHit {
+    if let Some(series) = melsoft_port(port) {
+        return ServiceHit {
+            host: host.into(),
+            port,
+            service: port_label(port),
+            detail: format!("Port MELSOFT PLC Mitsubishi {series}, dikenali dari nomor port (tidak dikirimi data). Buka port MC Protocol / SLMP untuk membaca model CPU"),
+            verified: false,
+        };
+    }
     for p in probe_order(port) {
         if let Some((service, detail)) = run_probe(p, host, port, tmo).await {
             return ServiceHit { host: host.into(), port, service, detail, verified: true };
@@ -295,7 +576,10 @@ pub async fn iot_scan(target: String, ports: Vec<u16>, connect_timeout_ms: u64) 
     let hosts = crate::opc::expand_hosts(&target)?;
     let ports: Vec<u16> = if ports.is_empty() { IOT_PORTS.iter().map(|p| p.0).collect() } else { ports };
     let tmo = Duration::from_millis(connect_timeout_ms.clamp(200, 5000));
-    let mut out = scan_tcp(hosts, &ports, tmo, move |host, port| async move { fingerprint(&host, port, tmo).await }).await;
+    let udp = melsec_udp(&hosts, &ports, tmo);
+    let tcp = scan_tcp(hosts.clone(), &ports, tmo, move |host, port| async move { fingerprint(&host, port, tmo).await });
+    let (mut out, udp) = tokio::join!(tcp, udp);
+    out.extend(udp);
     out.sort_by_cached_key(|h| (host_key(&h.host), h.port));
     Ok(out)
 }
@@ -484,5 +768,167 @@ mod tests {
         p.extend_from_slice(&[0x22, 0x05, 0xC4, 0x91, 0x03, 0x22, 0x01, 0x04]);
         let (inst, apdu, seg, vendor) = parse_iam(&p).unwrap();
         assert_eq!((inst, apdu, seg.as_str(), vendor), (1234, 1476, "none", 260));
+    }
+
+    /// PLC Mitsubishi tiruan: satu koneksi per waktu, hanya menjawab request yang persis benar.
+    /// Mengembalikan port dan semua data yang diterima.
+    async fn fake_plc(want: McFrame, reply: &[u8]) -> (u16, Arc<std::sync::Mutex<Vec<Vec<u8>>>>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (seen, reply) = (Arc::new(std::sync::Mutex::new(Vec::new())), reply.to_vec());
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let mut b = [0u8; 512];
+                while let Ok(n @ 1..) = s.read(&mut b).await {
+                    log.lock().unwrap().push(b[..n].to_vec());
+                    if &b[..n] == want.request() {
+                        let _ = s.write_all(&reply).await;
+                    }
+                }
+            }
+        });
+        (port, seen)
+    }
+
+    const TMO: Duration = Duration::from_millis(300);
+
+    async fn mc(want: McFrame, reply: &[u8]) -> Option<String> {
+        let (port, _) = fake_plc(want, reply).await;
+        melsec_probe("127.0.0.1", port, TMO).await.map(|r| r.1)
+    }
+
+    #[tokio::test]
+    async fn fx3u_enet_frame_1e() {
+        // contoh jawaban dari manual FX3U-ENET (JY997D18101) bagian 9.4.3
+        let (port, seen) = fake_plc(McFrame::E1Bin, &[0x95, 0x00, 0xF3, 0x00]).await;
+        let hits = iot_scan("127.0.0.1".into(), vec![port], 300).await.unwrap();
+        assert!(hits[0].verified && hits[0].service == "Mitsubishi MC Protocol", "{hits:?}");
+        assert_eq!(hits[0].detail, "CPU: FX3U / FX3UC | Frame 1E biner");
+        // PLC hanya menerima perintah baca model, tidak ada data lain
+        assert_eq!(*seen.lock().unwrap(), vec![vec![0x15, 0xFF, 0x0A, 0x00]]);
+
+        assert_eq!(mc(McFrame::E1Ascii, b"9500F400").await.unwrap(), "CPU: FX3G | Frame 1E ASCII");
+        assert_eq!(mc(McFrame::E1Bin, &[0x95, 0x5B, 0x10, 0x00]).await.unwrap(), "PLC merespons kode error 5Bh | Frame 1E biner");
+    }
+
+    #[tokio::test]
+    async fn slmp_frame_3e() {
+        let mut r = vec![0xD0, 0x00, 0x00, 0xFF, 0xFF, 0x03, 0x00, 0x14, 0x00, 0x00, 0x00];
+        r.extend_from_slice(b"FX5U-32MT/ES    \x21\x4A");
+        assert_eq!(mc(McFrame::E3Bin, &r).await.unwrap(), "CPU: FX5U-32MT/ES | Frame 3E (SLMP) biner");
+        let r = b"D00000FF03FF0000180000Q03UDVCPU       0366";
+        assert_eq!(mc(McFrame::E3Ascii, r).await.unwrap(), "CPU: Q03UDVCPU | Frame 3E (SLMP) ASCII");
+        let r = [0xD0, 0x00, 0x00, 0xFF, 0xFF, 0x03, 0x00, 0x0B, 0x00, 0x59, 0xC0, 0, 0xFF, 0xFF, 3, 0, 1, 1, 0, 0];
+        assert_eq!(mc(McFrame::E3Bin, &r).await.unwrap(), "PLC merespons kode error C059h | Frame 3E (SLMP) biner");
+    }
+
+    /// Seri Q menerima 1E (jawaban hanya kode angka) dan 3E (nama lengkap): nama lengkap yang dipakai.
+    #[tokio::test]
+    async fn seri_q_memakai_nama_lengkap() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let mut b = [0u8; 64];
+                while let Ok(n @ 1..) = s.read(&mut b).await {
+                    let r: Vec<u8> = match b[0] {
+                        0x15 => vec![0x95, 0x00, 0xA4, 0x00],
+                        0x50 if n == 15 => [&[0xD0, 0, 0, 0xFF, 0xFF, 3, 0, 0x14, 0, 0, 0][..], b"Q06UDEHCPU      \x6C\x02"].concat(),
+                        _ => continue,
+                    };
+                    let _ = s.write_all(&r).await;
+                }
+            }
+        });
+        let d = melsec_probe("127.0.0.1", port, TMO).await.unwrap().1;
+        assert_eq!(d, "CPU: Q06UDEHCPU | Frame 3E (SLMP) biner");
+        assert_eq!(mc(McFrame::E1Bin, &[0x95, 0x00, 0xA4, 0x00]).await.unwrap(), "CPU: kode model A4h | Frame 1E biner");
+    }
+
+    #[tokio::test]
+    async fn mc_protocol_lewat_udp() {
+        async fn plc(want: McFrame, reply: &'static [u8]) -> u16 {
+            let s = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let port = s.local_addr().unwrap().port();
+            tokio::spawn(async move {
+                let mut b = [0u8; 256];
+                loop {
+                    // Windows: abaikan reset dari socket scanner yang sudah ditutup
+                    let Ok((n, from)) = s.recv_from(&mut b).await else { continue };
+                    if &b[..n] == want.request() {
+                        let _ = s.send_to(reply, from).await;
+                    }
+                }
+            });
+            port
+        }
+        let fx3 = plc(McFrame::E1Bin, &[0x95, 0x00, 0xF3, 0x00]).await;
+        let q = plc(McFrame::E3Ascii, b"D00000FF03FF0000180000R04CPU          4800").await;
+        let hits = iot_scan("127.0.0.1".into(), vec![fx3, q], 300).await.unwrap();
+        let at = |p: u16| hits.iter().find(|h| h.port == p).map(|h| (h.verified, h.detail.as_str()));
+        assert_eq!(at(fx3), Some((true, "CPU: FX3U / FX3UC | Frame 1E biner | UDP")));
+        assert_eq!(at(q), Some((true, "CPU: R04CPU | Frame 3E (SLMP) ASCII | UDP")));
+        for p in [5006, 5007, 5008, 5562, 5565, 102, 502, 4840, 20000, 44818] {
+            assert!(!mc_udp_port(p), "port {p} tidak boleh dikirimi UDP");
+        }
+    }
+
+    #[tokio::test]
+    async fn ethernet_ip_list_identity() {
+        let name = b"FX5-ENET/IP";
+        let mut item = vec![1, 0]; // versi enkapsulasi
+        item.extend([0u8; 16]); // alamat socket
+        item.extend([161, 0, 12, 0, 0x10, 0, 1, 2, 0, 0, 0x78, 0x56, 0x34, 0x12, name.len() as u8]);
+        item.extend(name);
+        item.push(3);
+        let mut r = vec![0u8; 24];
+        (r[0], r[2]) = (0x63, item.len() as u8 + 6);
+        r.extend([1, 0, 0x0C, 0, item.len() as u8, 0]);
+        r.extend(item);
+        assert_eq!(parse_enip(&r).unwrap(), "Mitsubishi Electric | FX5-ENET/IP | rev 1.2");
+        for n in 0..r.len() - 1 {
+            assert!(parse_enip(&r[..n]).is_none(), "data terpotong di {n}");
+        }
+
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let mut b = [0u8; 24];
+            s.read_exact(&mut b).await.unwrap();
+            assert_eq!((b[0], &b[1..]), (0x63, &[0u8; 23][..]));
+            s.write_all(&r).await.unwrap();
+        });
+        let (service, detail) = run_probe(Probe::EnIp, "127.0.0.1", port, TMO).await.unwrap();
+        assert_eq!((service.as_str(), detail.contains("Mitsubishi Electric")), ("EtherNet/IP", true));
+        assert_eq!(probe_order(44818)[0], Probe::EnIp);
+    }
+
+    #[tokio::test]
+    async fn layanan_lain_bukan_mc_protocol() {
+        // layanan yang menggema data, dan pengaman: tidak ada perintah RUN/STOP atau tulis
+        for f in [McFrame::E1Bin, McFrame::E3Bin] {
+            assert!(mc(f, f.request()).await.is_none());
+        }
+        assert_eq!(McFrame::E1Bin.request()[0], 0x15);
+        assert_eq!(&McFrame::E1Ascii.request()[..2], b"15");
+        assert_eq!(&McFrame::E3Bin.request()[11..], [0x01, 0x01, 0x00, 0x00]);
+        assert_eq!(&McFrame::E3Ascii.request()[22..], b"01010000");
+    }
+
+    #[tokio::test]
+    async fn port_melsoft_tidak_dikirimi_data() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:5562").await.unwrap();
+        let seen = tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            let n = s.read(&mut [0u8; 64]).await.unwrap_or(0);
+            // setelah pemeriksaan port, tidak boleh ada koneksi susulan
+            (n, timeout(Duration::from_millis(400), l.accept()).await.is_ok())
+        });
+        let hits = iot_scan("127.0.0.1".into(), vec![5562], 300).await.unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(!hits[0].verified && hits[0].service == "Mitsubishi MELSOFT" && hits[0].detail.contains("FX5"));
+        assert_eq!(seen.await.unwrap(), (0, false));
     }
 }

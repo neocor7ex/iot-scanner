@@ -35,7 +35,7 @@ export default function DiscoveryPanel({
 }) {
   const [target, setTarget] = useState("127.0.0.1");
   const [portsText, setPortsText] = useState(
-    "80,102,443,502,1880,1883,2404,4840,5020,5672,8080,8099,8883,20000,44818"
+    "80,102,443,502,1025,1880,1883,2404,4840,5000,5001,5002,5007,5010,5020,5562,5672,8080,8099,8883,20000,44818"
   );
   const [timeoutMs, setTimeoutMs] = useState(600);
   const [scanning, setScanning] = useState(false);
@@ -122,7 +122,7 @@ export default function DiscoveryPanel({
           <div>
             <h2>Multi-Protocol IoT Network Scanner</h2>
             <p className="help-text" style={{ marginBottom: 0 }}>
-              Memindai port protokol industri & IoT (OPC UA, MQTT, Modbus, S7comm, EtherNet/IP,
+              Memindai port protokol industri & IoT (OPC UA, MQTT, Modbus, Mitsubishi MC Protocol/SLMP, S7comm, EtherNet/IP,
               DNP3, IEC-104, AMQP, HTTP/REST) disertai verifikasi fingerprint aktif.
             </p>
           </div>
@@ -183,7 +183,7 @@ export default function DiscoveryPanel({
                 {hits.map((h) => {
                   const action = mapTab(h);
                   return (
-                    <tr key={`${h.host}:${h.port}`}>
+                    <tr key={`${h.host}:${h.port}:${h.detail}`}>
                       <td className="mono-small">{h.host}</td>
                       <td className="mono-small">{h.port}</td>
                       <td>

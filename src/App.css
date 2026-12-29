@@ -716,15 +716,17 @@ button:disabled {
 .node-Method { background-color: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
 .ua-table th[scope], .ua-table tbody th { text-transform: none; }
 
-/* Logo */
-.app-logo { flex-shrink: 0; filter: drop-shadow(0 4px 10px rgba(37, 99, 235, 0.45)); }
-.logo-sweep { transform-origin: 24px 25px; animation: logo-spin 4s linear infinite; }
-.logo-node { animation: logo-blink 2.4s ease-in-out infinite; }
+/* Logo: animasi hanya sebentar saat mulai dan saat disorot, supaya CPU/GPU diam ketika aplikasi idle. */
+.app-logo { flex-shrink: 0; border-radius: 25%; box-shadow: 0 4px 16px rgba(37, 99, 235, 0.45); }
+.logo-sweep { transform-origin: 24px 25px; animation: logo-spin 4s linear 2; }
+.logo-node { animation: logo-blink 2.4s ease-in-out 3; }
 .logo-node.n2 { animation-delay: 0.8s; }
 .logo-node.n3 { animation-delay: 1.6s; }
+.app-logo:hover .logo-sweep { animation: logo-spin-hover 4s linear infinite; }
+@keyframes logo-spin-hover { to { transform: rotate(360deg); } }
 @keyframes logo-spin { to { transform: rotate(360deg); } }
 @keyframes logo-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
 @media (prefers-reduced-motion: reduce) {
-  .logo-sweep, .logo-node { animation: none; }
+  .logo-sweep, .logo-node, .app-logo:hover .logo-sweep { animation: none; }
 }
 .top-header h1 { letter-spacing: 0.01em; }

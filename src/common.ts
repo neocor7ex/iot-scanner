@@ -36,3 +36,25 @@ export function downloadJson(name: string, data: unknown) {
   a.click();
   URL.revokeObjectURL(a.href);
 }
+
+/**
+ * Jalankan `fn` berulang tanpa tumpang tindih: jeda dihitung setelah panggilan sebelumnya selesai.
+ * `fn` boleh mengembalikan jeda (ms) khusus untuk putaran berikutnya. Return: fungsi pembatal.
+ */
+export function pollLoop(fn: () => Promise<number | void>, delayMs: number): () => void {
+  let alive = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const tick = async () => {
+    let next: number | void = undefined;
+    try {
+      next = await fn();
+    } finally {
+      if (alive) timer = setTimeout(tick, next ?? delayMs);
+    }
+  };
+  tick();
+  return () => {
+    alive = false;
+    clearTimeout(timer);
+  };
+}

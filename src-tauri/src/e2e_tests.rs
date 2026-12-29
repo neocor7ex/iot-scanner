@@ -96,16 +96,16 @@ async fn mqtt_probe_and_session() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     mqtt::mqtt_publish(st.clone(), "iot/test".into(), "halo mqtt".into(), 1, false).await.unwrap();
     tokio::time::sleep(Duration::from_millis(2500)).await;
-    let poll = mqtt::mqtt_poll(st.clone(), 0).await.unwrap().unwrap();
+    let poll = mqtt::mqtt_poll(st.clone(), 0, 1000).await.unwrap().unwrap();
     println!("connected={} subs={:?} msgs={}", poll.connected, poll.subscriptions, poll.messages.len());
     assert!(poll.connected);
     assert!(poll.messages.iter().any(|m| m.topic == "factory/line1/temperature"));
     assert!(poll.messages.iter().any(|m| m.topic == "iot/test" && m.payload == "halo mqtt"));
     let last = poll.messages.last().unwrap().seq;
-    assert!(mqtt::mqtt_poll(st.clone(), last).await.unwrap().unwrap().messages.len() <= 1);
+    assert!(mqtt::mqtt_poll(st.clone(), last, 1000).await.unwrap().unwrap().messages.len() <= 1);
     assert!(mqtt::mqtt_publish(st.clone(), "a/#".into(), "x".into(), 0, false).await.is_err());
     mqtt::mqtt_disconnect(st.clone()).await.unwrap();
-    assert!(mqtt::mqtt_poll(st.clone(), 0).await.unwrap().is_none());
+    assert!(mqtt::mqtt_poll(st.clone(), 0, 1000).await.unwrap().is_none());
 
     // kredensial salah/port salah -> error jelas, tidak menggantung
     let mut bad = params();
@@ -145,4 +145,15 @@ async fn discovery_scan_bacnet_ssdp() {
     let s = discovery::ssdp_discover(1200).await;
     println!("SSDP: {:?}", s.as_ref().map(|v| v.len()));
     assert!(s.is_ok());
+}
+
+/// Subnet loopback: hanya 127.0.0.1 yang punya layanan; mengukur waktu scan 254 host kosong.
+#[tokio::test]
+#[ignore = "butuh semua server uji"]
+async fn discovery_scan_subnet() {
+    let t = std::time::Instant::now();
+    let hits = discovery::iot_scan("127.0.0.0/24".into(), vec![1883, 4840, 5020, 8099, 102, 44818], 500).await.unwrap();
+    println!("SUBNET: {} hit dalam {:.1} s", hits.len(), t.elapsed().as_secs_f32());
+    let found: Vec<u16> = hits.iter().filter(|h| h.host == "127.0.0.1" && h.verified).map(|h| h.port).collect();
+    assert_eq!(found, vec![1883, 4840, 5020, 8099]);
 }

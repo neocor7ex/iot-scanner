@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::Semaphore;
+use tokio::task::JoinSet;
 use tokio::time::timeout;
 
 /// Di Windows, balasan ICMP "port unreachable" muncul sebagai error recv (WSAECONNRESET 10054)
@@ -248,31 +249,53 @@ pub(crate) fn host_key(host: &str) -> (bool, u32, String) {
     }
 }
 
+/// Percobaan koneksi TCP serentak. Port tertutup/terfilter hanya menunggu timeout, jadi murah.
+const CONNECT_LIMIT: usize = 256;
+/// Identifikasi protokol serentak (membuka beberapa koneksi dan bisa makan beberapa detik).
+const PROBE_LIMIT: usize = 64;
+
+/// Scan TCP: cari port terbuka, lalu jalankan `probe` untuk tiap port yang terbuka.
+/// Slot koneksi dilepas sebelum probe, sehingga perangkat lambat tidak menahan sisa scan.
+/// Urutannya per port lalu per host, supaya satu perangkat tidak menerima banyak koneksi sekaligus.
+pub(crate) async fn scan_tcp<T, F, Fut>(hosts: Vec<String>, ports: &[u16], tmo: Duration, probe: F) -> Vec<T>
+where
+    T: Send + 'static,
+    F: Fn(String, u16) -> Fut + Clone + Send + 'static,
+    Fut: Future<Output = T> + Send,
+{
+    let connects = Arc::new(Semaphore::new(CONNECT_LIMIT));
+    let probes = Arc::new(Semaphore::new(PROBE_LIMIT));
+    let mut tasks = JoinSet::new();
+    for &port in ports {
+        for host in &hosts {
+            let (connects, probes, host, probe) = (connects.clone(), probes.clone(), host.clone(), probe.clone());
+            tasks.spawn(async move {
+                let slot = connects.acquire_owned().await.ok()?;
+                let open = matches!(timeout(tmo, TcpStream::connect((host.as_str(), port))).await, Ok(Ok(_)));
+                drop(slot);
+                if !open {
+                    return None;
+                }
+                let _slot = probes.acquire_owned().await.ok()?;
+                Some(probe(host, port).await)
+            });
+        }
+    }
+    let mut out = Vec::new();
+    while let Some(r) = tasks.join_next().await {
+        if let Ok(Some(hit)) = r {
+            out.push(hit);
+        }
+    }
+    out
+}
+
 #[tauri::command]
 pub async fn iot_scan(target: String, ports: Vec<u16>, connect_timeout_ms: u64) -> Result<Vec<ServiceHit>, String> {
     let hosts = crate::opc::expand_hosts(&target)?;
     let ports: Vec<u16> = if ports.is_empty() { IOT_PORTS.iter().map(|p| p.0).collect() } else { ports };
     let tmo = Duration::from_millis(connect_timeout_ms.clamp(200, 5000));
-    let sem = Arc::new(Semaphore::new(128));
-    let mut tasks = Vec::new();
-    for host in hosts {
-        for &port in &ports {
-            let (sem, host) = (sem.clone(), host.clone());
-            tasks.push(tokio::spawn(async move {
-                let _p = sem.acquire().await.ok()?;
-                match timeout(tmo, TcpStream::connect(format!("{host}:{port}"))).await {
-                    Ok(Ok(_)) => Some(fingerprint(&host, port, tmo).await),
-                    _ => None,
-                }
-            }));
-        }
-    }
-    let mut out = Vec::new();
-    for t in tasks {
-        if let Ok(Some(h)) = t.await {
-            out.push(h);
-        }
-    }
+    let mut out = scan_tcp(hosts, &ports, tmo, move |host, port| async move { fingerprint(&host, port, tmo).await }).await;
     out.sort_by_cached_key(|h| (host_key(&h.host), h.port));
     Ok(out)
 }

@@ -3,13 +3,16 @@
 use rumqttc::{AsyncClient, ConnAck, Event, Incoming, MqttOptions, QoS, TlsConfiguration, Transport};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 const MAX_BUFFER: usize = 5000;
+/// Batas total payload di buffer, supaya pesan besar tidak menghabiskan RAM (penting di Raspberry Pi).
+const MAX_BUFFER_BYTES: usize = 16 * 1024 * 1024;
 /// Default rumqttc hanya 10 KB: satu pesan lebih besar akan memutus koneksi.
 const MAX_PACKET: usize = 1024 * 1024;
 
@@ -28,8 +31,7 @@ struct MqttConn {
 #[derive(Default)]
 struct Shared {
     connected: AtomicBool,
-    next_seq: AtomicU64,
-    messages: StdMutex<VecDeque<MqttMessage>>,
+    messages: StdMutex<Buffer>,
     last_error: StdMutex<Option<String>>,
     subs: StdMutex<Vec<(String, u8)>>,
 }
@@ -44,6 +46,38 @@ pub struct MqttMessage {
     pub size: usize,
     pub qos: u8,
     pub retain: bool,
+}
+
+/// Antrean pesan terbaru. `seq` selalu naik, juga setelah `clear`.
+#[derive(Default)]
+struct Buffer {
+    queue: VecDeque<MqttMessage>,
+    bytes: usize,
+    last_seq: u64,
+}
+
+impl Buffer {
+    fn push(&mut self, mut m: MqttMessage) {
+        self.last_seq += 1;
+        m.seq = self.last_seq;
+        self.bytes += m.payload.len();
+        self.queue.push_back(m);
+        while self.queue.len() > MAX_BUFFER || self.bytes > MAX_BUFFER_BYTES {
+            let Some(old) = self.queue.pop_front() else { break };
+            self.bytes -= old.payload.len();
+        }
+    }
+
+    /// Paling banyak `limit` pesan tertua setelah `since`. Antrean terurut, jadi cukup pencarian biner.
+    fn since(&self, since: u64, limit: usize) -> Vec<MqttMessage> {
+        let start = self.queue.partition_point(|m| m.seq <= since);
+        self.queue.range(start..).take(limit).cloned().collect()
+    }
+
+    fn clear(&mut self) {
+        self.queue.clear();
+        self.bytes = 0;
+    }
 }
 
 #[derive(Deserialize, Debug)]
@@ -85,16 +119,23 @@ fn options(p: &MqttConnectParams, id: String) -> Result<MqttOptions, String> {
     Ok(o)
 }
 
-fn to_msg(seq: u64, p: &rumqttc::Publish) -> MqttMessage {
+fn to_msg(p: &rumqttc::Publish) -> MqttMessage {
     let (payload, is_text) = match std::str::from_utf8(&p.payload) {
-        Ok(s) => (s.chars().take(8192).collect::<String>(), true),
-        Err(_) => (
-            p.payload.iter().take(512).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" "),
-            false,
-        ),
+        Ok(s) => {
+            let end = s.char_indices().nth(8192).map_or(s.len(), |(i, _)| i);
+            (s[..end].to_string(), true)
+        }
+        Err(_) => {
+            let head = &p.payload[..p.payload.len().min(512)];
+            let mut hex = String::with_capacity(head.len() * 3);
+            for (i, b) in head.iter().enumerate() {
+                let _ = write!(hex, "{}{b:02X}", if i == 0 { "" } else { " " });
+            }
+            (hex, false)
+        }
     };
     MqttMessage {
-        seq,
+        seq: 0, // diisi oleh Buffer::push
         ts_ms: now_ms(),
         topic: p.topic.clone(),
         payload,
@@ -131,12 +172,8 @@ pub async fn mqtt_connect(state: tauri::State<'_, MqttState>, params: MqttConnec
                     }
                 }
                 Ok(Event::Incoming(Incoming::Publish(p))) => {
-                    let seq = sh.next_seq.fetch_add(1, Ordering::SeqCst) + 1;
-                    let mut q = sh.messages.lock().unwrap();
-                    q.push_back(to_msg(seq, &p));
-                    while q.len() > MAX_BUFFER {
-                        q.pop_front();
-                    }
+                    let m = to_msg(&p);
+                    sh.messages.lock().unwrap().push(m);
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -195,10 +232,14 @@ pub struct MqttPoll {
 }
 
 #[tauri::command]
-pub async fn mqtt_poll(state: tauri::State<'_, MqttState>, since: u64) -> Result<Option<MqttPoll>, String> {
+pub async fn mqtt_poll(
+    state: tauri::State<'_, MqttState>,
+    since: u64,
+    limit: usize,
+) -> Result<Option<MqttPoll>, String> {
     let g = state.inner.lock().await;
     let Some(c) = g.as_ref() else { return Ok(None) };
-    let messages = c.shared.messages.lock().unwrap().iter().filter(|m| m.seq > since).cloned().collect();
+    let messages = c.shared.messages.lock().unwrap().since(since, limit);
     Ok(Some(MqttPoll {
         connected: c.shared.connected.load(Ordering::SeqCst),
         label: c.label.clone(),
@@ -340,4 +381,33 @@ pub async fn mqtt_probe(params: MqttConnectParams, listen_ms: u64) -> Result<Mqt
         broker_version: version,
         topics,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn msg(payload: String) -> MqttMessage {
+        MqttMessage { seq: 0, ts_ms: 0, topic: "t".into(), size: payload.len(), payload, is_text: true, qos: 0, retain: false }
+    }
+
+    #[test]
+    fn buffer_batch_dan_batas() {
+        let mut b = Buffer::default();
+        for _ in 0..MAX_BUFFER + 10 {
+            b.push(msg("x".into()));
+        }
+        assert_eq!(b.queue.len(), MAX_BUFFER);
+        assert_eq!(b.since(0, 3).iter().map(|m| m.seq).collect::<Vec<_>>(), vec![11, 12, 13]);
+        assert_eq!(b.since(5008, 100).len(), 2);
+        assert!(b.since(0, 0).is_empty() && b.since(9999, 10).is_empty());
+        b.clear();
+        assert_eq!(b.bytes, 0);
+        b.push(msg("y".into()));
+        assert_eq!(b.since(0, 10)[0].seq, MAX_BUFFER as u64 + 11);
+        for _ in 0..20 {
+            b.push(msg("z".repeat(1024 * 1024)));
+        }
+        assert!(b.bytes <= MAX_BUFFER_BYTES && b.queue.len() <= 16);
+    }
 }

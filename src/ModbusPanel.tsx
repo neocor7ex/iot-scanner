@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Prefill, downloadJson, parsePorts, toStr } from "./common";
+import { Prefill, downloadJson, parsePorts, pollLoop, toStr } from "./common";
 
 interface ModbusReadResult {
   function: number;
@@ -85,10 +85,7 @@ export default function ModbusPanel({
 
   useEffect(() => {
     if (!polling) return;
-    const t = setInterval(() => {
-      readNow();
-    }, 1000);
-    return () => clearInterval(t);
+    return pollLoop(readNow, 1000);
   }, [polling, host, port, unitId, fnCode, address, count, timeoutMs]);
 
   const runScan = async () => {

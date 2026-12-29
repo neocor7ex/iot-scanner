@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Prefill, fmtTime, toStr } from "./common";
+import { Prefill, fmtTime, pollLoop, toStr } from "./common";
 
 interface MqttMessage {
   seq: number;
@@ -33,6 +33,145 @@ interface TopicInfo {
   qos: number;
   retain: boolean;
 }
+
+/** Jumlah pesan maksimal per polling; sisanya diambil pada putaran berikutnya. */
+const BATCH = 1000;
+/** Baris topik yang digambar sekaligus. */
+const MAX_TOPIC_ROWS = 500;
+const collator = new Intl.Collator();
+
+const TopicRow = memo(function TopicRow({
+  topic,
+  info,
+  onPick,
+}: {
+  topic: string;
+  info: TopicInfo;
+  onPick: (t: string) => void;
+}) {
+  return (
+    <tr className="clickable-row" onClick={() => onPick(topic)}>
+      <td className="mono-small">
+        {topic} {info.retain && <span className="badge status-warn">retain</span>}
+      </td>
+      <td>
+        <strong>{info.payload.slice(0, 160)}</strong>
+      </td>
+      <td>{info.count}</td>
+      <td className="mono-small">{fmtTime(info.ts_ms)}</td>
+    </tr>
+  );
+});
+
+const LogRow = memo(function LogRow({ m }: { m: MqttMessage }) {
+  return (
+    <tr>
+      <td className="mono-small">{fmtTime(m.ts_ms)}</td>
+      <td className="mono-small">
+        {m.topic} {m.retain && <span className="badge status-warn">retain</span>}
+      </td>
+      <td className={m.is_text ? "" : "mono-small"} title={m.payload}>
+        {m.payload.slice(0, 200)}
+        {!m.is_text && " (binary)"}
+      </td>
+      <td>{m.qos}</td>
+      <td>{m.size} B</td>
+    </tr>
+  );
+});
+
+/** Dipisah dari panel supaya mengetik di form tidak menggambar ulang ratusan baris. */
+const MessageView = memo(function MessageView({
+  view,
+  topics,
+  messages,
+  filter,
+  onPick,
+}: {
+  view: "topics" | "log";
+  topics: Record<string, TopicInfo>;
+  messages: MqttMessage[];
+  filter: string;
+  onPick: (t: string) => void;
+}) {
+  const q = filter.trim().toLowerCase();
+  const shownTopics = useMemo(
+    () =>
+      view !== "topics"
+        ? []
+        : Object.entries(topics)
+            .filter(([t, i]) => !q || t.toLowerCase().includes(q) || i.payload.toLowerCase().includes(q))
+            .sort((a, b) => collator.compare(a[0], b[0])),
+    [view, topics, q]
+  );
+  const shownMessages = useMemo(
+    () =>
+      view !== "log"
+        ? []
+        : messages
+            .filter((m) => !q || m.topic.toLowerCase().includes(q) || m.payload.toLowerCase().includes(q))
+            .slice(-300)
+            .reverse(),
+    [view, messages, q]
+  );
+
+  if (view === "topics") {
+    if (shownTopics.length === 0) {
+      return (
+        <div className="empty-state">
+          Belum ada pesan. Connect lalu subscribe ke topic (mis. <code>#</code>).
+        </div>
+      );
+    }
+    return (
+      <>
+        <div className="table-wrapper">
+          <table className="ua-table">
+            <thead>
+              <tr>
+                <th>Topic</th>
+                <th>Nilai Terakhir</th>
+                <th>Jumlah</th>
+                <th>Waktu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shownTopics.slice(0, MAX_TOPIC_ROWS).map(([t, i]) => (
+                <TopicRow key={t} topic={t} info={i} onPick={onPick} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {shownTopics.length > MAX_TOPIC_ROWS && (
+          <p className="help-text">
+            Menampilkan {MAX_TOPIC_ROWS} dari {shownTopics.length} topik. Gunakan filter untuk mempersempit.
+          </p>
+        )}
+      </>
+    );
+  }
+  if (shownMessages.length === 0) return <div className="empty-state">Belum ada pesan.</div>;
+  return (
+    <div className="table-wrapper" style={{ maxHeight: 420, overflowY: "auto" }}>
+      <table className="ua-table">
+        <thead>
+          <tr>
+            <th>Waktu</th>
+            <th>Topic</th>
+            <th>Payload</th>
+            <th>QoS</th>
+            <th>Ukuran</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shownMessages.map((m) => (
+            <LogRow key={m.seq} m={m} />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+});
 
 export default function MqttPanel({
   toast,
@@ -81,17 +220,29 @@ export default function MqttPanel({
   }, [prefill]);
 
   useEffect(() => {
-    const t = setInterval(async () => {
+    return pollLoop(async () => {
       try {
-        const r = await invoke<MqttPoll | null>("mqtt_poll", { since: lastSeq.current });
+        // Saat Pause pesan tetap tersimpan di backend; cukup minta statusnya saja.
+        const limit = pausedRef.current ? 0 : BATCH;
+        const r = await invoke<MqttPoll | null>("mqtt_poll", { since: lastSeq.current, limit });
         if (!r) {
           setStatus(null);
-          setSubs([]);
+          setSubs((prev) => (prev.length ? [] : prev));
           return;
         }
-        setStatus({ connected: r.connected, label: r.label, error: r.error });
-        setSubs(r.subscriptions);
-        if (r.messages.length && !pausedRef.current) {
+        // Pertahankan objek lama bila isinya sama supaya React tidak menggambar ulang.
+        setStatus((prev) =>
+          prev && prev.connected === r.connected && prev.label === r.label && prev.error === r.error
+            ? prev
+            : { connected: r.connected, label: r.label, error: r.error }
+        );
+        setSubs((prev) =>
+          prev.length === r.subscriptions.length &&
+          prev.every((s, i) => s[0] === r.subscriptions[i][0] && s[1] === r.subscriptions[i][1])
+            ? prev
+            : r.subscriptions
+        );
+        if (r.messages.length) {
           lastSeq.current = r.messages[r.messages.length - 1].seq;
           setMessages((prev) => [...prev, ...r.messages].slice(-1000));
           setTopics((prev) => {
@@ -108,12 +259,12 @@ export default function MqttPanel({
             }
             return next;
           });
+          if (r.messages.length === BATCH) return 100; // masih ada antrean
         }
       } catch {
         /* abaikan error polling sesaat */
       }
     }, 500);
-    return () => clearInterval(t);
   }, []);
 
   const params = () => ({
@@ -184,14 +335,7 @@ export default function MqttPanel({
     }
   };
 
-  const q = filter.trim().toLowerCase();
-  const shownMessages = messages
-    .filter((m) => !q || m.topic.toLowerCase().includes(q) || m.payload.toLowerCase().includes(q))
-    .slice(-300)
-    .reverse();
-  const shownTopics = Object.entries(topics)
-    .filter(([t, i]) => !q || t.toLowerCase().includes(q) || i.payload.toLowerCase().includes(q))
-    .sort((a, b) => a[0].localeCompare(b[0]));
+  const topicCount = useMemo(() => Object.keys(topics).length, [topics]);
 
   return (
     <main className="main-content">
@@ -350,7 +494,7 @@ export default function MqttPanel({
         <div className="card-header-row">
           <div className="preset-buttons">
             <button className={view === "topics" ? "btn-primary" : "btn-ghost"} onClick={() => setView("topics")}>
-              Topik ({Object.keys(topics).length})
+              Topik ({topicCount})
             </button>
             <button className={view === "log" ? "btn-primary" : "btn-ghost"} onClick={() => setView("log")}>
               Log Pesan ({messages.length})
@@ -373,70 +517,7 @@ export default function MqttPanel({
             </button>
           </div>
         </div>
-        {view === "topics" ? (
-          shownTopics.length === 0 ? (
-            <div className="empty-state">Belum ada pesan. Connect lalu subscribe ke topic (mis. <code>#</code>).</div>
-          ) : (
-            <div className="table-wrapper">
-              <table className="ua-table">
-                <thead>
-                  <tr>
-                    <th>Topic</th>
-                    <th>Nilai Terakhir</th>
-                    <th>Jumlah</th>
-                    <th>Waktu</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {shownTopics.map(([t, i]) => (
-                    <tr key={t} className="clickable-row" onClick={() => setPubTopic(t)}>
-                      <td className="mono-small">
-                        {t} {i.retain && <span className="badge status-warn">retain</span>}
-                      </td>
-                      <td>
-                        <strong>{i.payload.slice(0, 160)}</strong>
-                      </td>
-                      <td>{i.count}</td>
-                      <td className="mono-small">{fmtTime(i.ts_ms)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )
-        ) : shownMessages.length === 0 ? (
-          <div className="empty-state">Belum ada pesan.</div>
-        ) : (
-          <div className="table-wrapper" style={{ maxHeight: 420, overflowY: "auto" }}>
-            <table className="ua-table">
-              <thead>
-                <tr>
-                  <th>Waktu</th>
-                  <th>Topic</th>
-                  <th>Payload</th>
-                  <th>QoS</th>
-                  <th>Ukuran</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shownMessages.map((m) => (
-                  <tr key={m.seq}>
-                    <td className="mono-small">{fmtTime(m.ts_ms)}</td>
-                    <td className="mono-small">
-                      {m.topic} {m.retain && <span className="badge status-warn">retain</span>}
-                    </td>
-                    <td className={m.is_text ? "" : "mono-small"} title={m.payload}>
-                      {m.payload.slice(0, 200)}
-                      {!m.is_text && " (binary)"}
-                    </td>
-                    <td>{m.qos}</td>
-                    <td>{m.size} B</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        <MessageView view={view} topics={topics} messages={messages} filter={filter} onPick={setPubTopic} />
       </section>
     </main>
   );

@@ -1,5 +1,5 @@
-import { Prefill } from "./common";
-import { useEffect, useRef, useState } from "react";
+import { Prefill, downloadJson, pollLoop } from "./common";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 interface OpcEndpoint {
@@ -70,6 +70,13 @@ function updateTree(
   );
 }
 
+const sameValue = (a: OpcValue | undefined, b: OpcValue) =>
+  a !== undefined &&
+  a.value === b.value &&
+  a.status === b.status &&
+  a.data_type === b.data_type &&
+  a.source_timestamp === b.source_timestamp;
+
 export default function OpcPanel({ toast, prefill }: { toast: (m: string) => void; prefill?: Prefill | null }) {
   const [sub, setSub] = useState<"connect" | "browser" | "monitor" | "scanner">("connect");
 
@@ -123,8 +130,9 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
   }, [prefill]);
 
   useEffect(() => {
-    if (!connected || !polling) return;
-    const refresh = async () => {
+    // Nilai hanya terlihat di tab Monitor, jadi tab lain tidak perlu polling.
+    if (!connected || !polling || sub !== "monitor") return;
+    return pollLoop(async () => {
       if (watchRef.current.length === 0) return;
       try {
         const monRes = await invoke<OpcValue[]>("opc_monitor_values");
@@ -143,15 +151,14 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
             byId[v.node_id] = v;
           }
         }
-        setValues((prev) => ({ ...prev, ...byId }));
+        setValues((prev) =>
+          Object.values(byId).every((v) => sameValue(prev[v.node_id], v)) ? prev : { ...prev, ...byId }
+        );
       } catch (e) {
         toast(toStr(e));
       }
-    };
-    refresh();
-    const t = setInterval(refresh, Math.max(200, intervalMs));
-    return () => clearInterval(t);
-  }, [connected, polling, intervalMs, toast]);
+    }, Math.max(200, intervalMs));
+  }, [connected, polling, sub, intervalMs, toast]);
 
   const discover = async (target = url) => {
     setBusy(true);
@@ -337,12 +344,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
   };
 
   const exportHits = () => {
-    if (!hits) return;
-    const blob = new Blob([JSON.stringify(hits, null, 2)], { type: "application/json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "iot-scanner-results.json";
-    a.click();
+    if (hits) downloadJson("iot-scanner-results.json", hits);
   };
 
   const renderTree = (nodes: TreeNode[], depth = 0): React.ReactNode =>
@@ -366,6 +368,9 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
         {n.expanded && n.children && renderTree(n.children, depth + 1)}
       </div>
     ));
+
+  // Address space bisa ribuan node: jangan bangun ulang saat mengetik nilai Write.
+  const treeView = useMemo(() => renderTree(tree), [tree, selected?.node_id]);
 
   return (
     <main className="main-content">
@@ -523,7 +528,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
           ) : (
             <div className="results-split">
               <div className="headers-list" style={{ maxHeight: 520 }}>
-                {renderTree(tree)}
+                {treeView}
               </div>
               <div>
                 {selected ? (

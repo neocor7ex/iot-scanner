@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
-use tokio::sync::{Mutex, Semaphore};
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 
 #[derive(Default)]
@@ -826,42 +826,17 @@ pub async fn opc_scan(
 ) -> Result<Vec<ScanHit>, String> {
     let hosts = expand_hosts(&target)?;
     let ports: Vec<u16> = if ports.is_empty() { vec![4840] } else { ports };
-    let sem = Arc::new(Semaphore::new(64));
     let tmo = Duration::from_millis(connect_timeout_ms.clamp(200, 5000));
-    let mut tasks = Vec::new();
-
-    for host in hosts {
-        for &port in &ports {
-            let sem = sem.clone();
-            let host = host.clone();
-            tasks.push(tokio::spawn(async move {
-                let _p = sem.acquire().await.ok()?;
-                let addr = format!("{host}:{port}");
-                let open = matches!(
-                    tokio::time::timeout(tmo, tokio::net::TcpStream::connect(&addr)).await,
-                    Ok(Ok(_))
-                );
-                if !open {
-                    return None;
-                }
-                let url = format!("opc.tcp://{host}:{port}");
-                let res = tokio::time::timeout(Duration::from_secs(8), discover(&url)).await;
-                let (endpoints, error) = match res {
-                    Ok(Ok(eps)) => (eps.iter().map(endpoint_to_info).collect(), None),
-                    Ok(Err(e)) => (Vec::new(), Some(e)),
-                    Err(_) => (Vec::new(), Some("Port terbuka, discovery timeout".to_string())),
-                };
-                Some(ScanHit { host, port, url, endpoints, error })
-            }));
-        }
-    }
-
-    let mut hits = Vec::new();
-    for t in tasks {
-        if let Ok(Some(h)) = t.await {
-            hits.push(h);
-        }
-    }
+    let mut hits = crate::discovery::scan_tcp(hosts, &ports, tmo, |host, port| async move {
+        let url = format!("opc.tcp://{host}:{port}");
+        let (endpoints, error) = match tokio::time::timeout(Duration::from_secs(8), discover(&url)).await {
+            Ok(Ok(eps)) => (eps.iter().map(endpoint_to_info).collect(), None),
+            Ok(Err(e)) => (Vec::new(), Some(e)),
+            Err(_) => (Vec::new(), Some("Port terbuka, discovery timeout".to_string())),
+        };
+        ScanHit { host, port, url, endpoints, error }
+    })
+    .await;
     hits.sort_by_cached_key(|h| (crate::discovery::host_key(&h.host), h.port));
     Ok(hits)
 }

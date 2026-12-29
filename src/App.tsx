@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import "./App.css";
 import Logo from "./Logo";
 import OpcPanel from "./OpcPanel";
@@ -14,12 +14,13 @@ function App() {
   const [toast, setToast] = useState<string | null>(null);
   const [prefills, setPrefills] = useState<Partial<Record<TabId, Prefill>>>({});
 
-  const showToast = (msg: string) => {
+  // Identitas harus stabil: panel memakainya sebagai dependency efek polling.
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
     }, 3500);
-  };
+  }, []);
 
   const handleOpenProtocol = (tab: TabId, host: string, port: number) => {
     setPrefills((prev) => ({

@@ -107,7 +107,7 @@ jobs:
           ASSET_PATH="release-assets/$ASSET_NAME"
           EXISTING_ID="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq ".[] | select(.name == \"$ASSET_NAME\") | .id" | head -n1 || true)"
           if [ -n "$EXISTING_ID" ]; then
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets/$EXISTING_ID"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$EXISTING_ID"
           fi
           UPLOAD_URL="${RELEASE_UPLOAD_URL%\{*}"
           curl --fail-with-body -sS -X POST \

@@ -1,4 +1,5 @@
 import { Prefill, downloadJson, pollLoop } from "./common";
+import { tb, tr, useLang } from "./i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -78,6 +79,7 @@ const sameValue = (a: OpcValue | undefined, b: OpcValue) =>
   a.source_timestamp === b.source_timestamp;
 
 export default function OpcPanel({ toast, prefill }: { toast: (m: string) => void; prefill?: Prefill | null }) {
+  const lang = useLang();
   const [sub, setSub] = useState<"connect" | "browser" | "monitor" | "scanner">("connect");
 
   // Connect
@@ -170,7 +172,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
         setPolicy(eps[0].security_policy);
         setMode(eps[0].security_mode);
       }
-      toast(`${eps.length} endpoint ditemukan.`);
+      toast(tr(`${eps.length} endpoint ditemukan.`, `${eps.length} endpoint(s) found.`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -212,7 +214,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
     setAttrs([]);
     setWatch([]);
     setValues({});
-    toast("Terputus dari server.");
+    toast(tr("Terputus dari server.", "Disconnected from the server."));
   };
 
   const toggleNode = async (n: TreeNode) => {
@@ -262,8 +264,8 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
       });
       toast(
         res.ok
-          ? `Write berhasil (${res.data_type}): ${res.status}`
-          : `Write ditolak (${res.data_type}): ${res.status}`
+          ? tr(`Write berhasil (${res.data_type}): ${res.status}`, `Write succeeded (${res.data_type}): ${res.status}`)
+          : tr(`Write ditolak (${res.data_type}): ${res.status}`, `Write rejected (${res.data_type}): ${res.status}`)
       );
       const a = await invoke<OpcAttribute[]>("opc_read_attributes", {
         nodeId: selected.node_id,
@@ -287,21 +289,21 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
         });
         const item = res.find((r) => r.node_id === cleanId);
         if (item && !item.ok) {
-          toast(`Gagal monitor ${cleanId}: ${item.message}`);
+          toast(tr(`Gagal monitor ${cleanId}: ${item.message}`, `Could not monitor ${cleanId}: ${item.message}`));
           return;
         }
         setWatch((prev) => (prev.includes(cleanId) ? prev : [...prev, cleanId]));
         toast(
           item
-            ? `Node ${cleanId} disubscribe (${item.revised_sampling_ms} ms).`
-            : `Node ${cleanId} ditambahkan ke Monitor.`
+            ? tr(`Node ${cleanId} disubscribe (${item.revised_sampling_ms} ms).`, `Subscribed to node ${cleanId} (${item.revised_sampling_ms} ms).`)
+            : tr(`Node ${cleanId} ditambahkan ke Monitor.`, `Node ${cleanId} added to Monitor.`)
         );
       } catch (e) {
         toast(toStr(e));
       }
     } else {
       setWatch((prev) => (prev.includes(cleanId) ? prev : [...prev, cleanId]));
-      toast(`Node ${cleanId} ditambahkan ke Monitor.`);
+      toast(tr(`Node ${cleanId} ditambahkan ke Monitor.`, `Node ${cleanId} added to Monitor.`));
     }
   };
 
@@ -335,7 +337,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
         connectTimeoutMs: 800,
       });
       setHits(res);
-      toast(`Scan selesai: ${res.length} OPC UA server ditemukan.`);
+      toast(tr(`Scan selesai: ${res.length} OPC UA server ditemukan.`, `Scan finished: ${res.length} OPC UA server(s) found.`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -359,7 +361,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
             className="tree-toggle"
             disabled={!n.has_children}
             aria-expanded={n.has_children ? !!n.expanded : undefined}
-            aria-label={`${n.expanded ? "Tutup" : "Buka"} ${n.display_name}`}
+            aria-label={`${n.expanded ? tr("Tutup", "Collapse") : tr("Buka", "Expand")} ${n.display_name}`}
             onClick={() => toggleNode(n)}
           >
             {n.has_children ? (n.loading ? "…" : n.expanded ? "▾" : "▸") : "•"}
@@ -379,7 +381,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
     ));
 
   // Address space bisa ribuan node: jangan bangun ulang saat mengetik nilai Write.
-  const treeView = useMemo(() => renderTree(tree), [tree, selected?.node_id]);
+  const treeView = useMemo(() => renderTree(tree), [tree, selected?.node_id, lang]);
 
   return (
     <main className="main-content">
@@ -388,7 +390,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
           <h2>
             OPC UA Client{" "}
             <span className={`badge ${connected ? "status-alive" : "status-idle"}`}>
-              {connected ? `Terhubung: ${connected}` : "Tidak terhubung"}
+              {connected ? tr(`Terhubung: ${connected}`, `Connected: ${connected}`) : tr("Tidak terhubung", "Not connected")}
             </span>
           </h2>
           <div className="preset-buttons">
@@ -428,7 +430,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
               </div>
               {endpoints.length > 0 && (
                 <>
-                  <label className="field-label">Endpoint tersedia (pilih security)</label>
+                  <label className="field-label">{tr("Endpoint tersedia (pilih security)", "Available endpoints (choose security)")}</label>
                   <select
                     value={selEp}
                     onChange={(e) => {
@@ -470,7 +472,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                   checked={useAuth}
                   onChange={(e) => setUseAuth(e.target.checked)}
                 />
-                Autentikasi Username / Password (default: Anonymous)
+                {tr("Autentikasi Username / Password (default: Anonymous)", "Username / password authentication (default: Anonymous)")}
               </label>
               {useAuth && (
                 <div className="row-2">
@@ -490,8 +492,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
               )}
               {useAuth && policy === "None" && (
                 <p className="help-text">
-                  Peringatan: Security Policy "None" mengirim login tanpa enkripsi kanal. Pilih
-                  endpoint Sign/SignAndEncrypt bila server mendukung.
+                  {tr(<>Peringatan: Security Policy "None" mengirim login tanpa enkripsi kanal. Pilih endpoint Sign/SignAndEncrypt bila server mendukung.</>, <>Warning: Security Policy "None" sends the login without channel encryption. Choose a Sign/SignAndEncrypt endpoint if the server supports it.</>)}
                 </p>
               )}
               {policy !== "None" && (
@@ -501,12 +502,12 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                     checked={trustCert}
                     onChange={(e) => setTrustCert(e.target.checked)}
                   />
-                  Percayai sertifikat server ini (hanya bila Anda yakin server-nya benar)
+                  {tr("Percayai sertifikat server ini (hanya bila Anda yakin server-nya benar)", "Trust this server certificate (only if you are sure it is the right server)")}
                 </label>
               )}
               <div className="preset-buttons">
                 <button className="btn-primary" disabled={busy} onClick={connect}>
-                  {busy ? "Memproses..." : "Connect"}
+                  {busy ? tr("Memproses...", "Working...") : "Connect"}
                 </button>
                 <button className="btn-danger" disabled={!connected} onClick={disconnect}>
                   Disconnect
@@ -514,18 +515,14 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
               </div>
             </div>
             <div className="empty-state" style={{ textAlign: "left" }}>
-              <strong>Cara pakai</strong>
+              <strong>{tr("Cara pakai", "How to use")}</strong>
               <ol>
-                <li>Masukkan URL server (<code>opc.tcp://host:4840</code>), klik <b>Discover</b>.</li>
-                <li>Pilih endpoint dan mode keamanan, isi login bila perlu.</li>
-                <li>Klik <b>Connect</b>, lalu jelajahi tab <b>Address Space</b>.</li>
+                <li>{tr(<>Masukkan URL server (<code>opc.tcp://host:4840</code>), klik <b>Discover</b>.</>, <>Enter the server URL (<code>opc.tcp://host:4840</code>) and click <b>Discover</b>.</>)}</li>
+                <li>{tr("Pilih endpoint dan mode keamanan, isi login bila perlu.", "Choose an endpoint and security mode, and fill in the login if needed.")}</li>
+                <li>{tr(<>Klik <b>Connect</b>, lalu jelajahi tab <b>Address Space</b>.</>, <>Click <b>Connect</b>, then explore the <b>Address Space</b> tab.</>)}</li>
               </ol>
               <p className="help-text">
-                Untuk endpoint Sign/SignAndEncrypt, sertifikat server yang belum dikenal ditolak
-                pada koneksi pertama. Centang "Percayai sertifikat server ini" hanya untuk server
-                yang Anda kenali; setelah itu sertifikatnya disimpan dan dipakai untuk koneksi
-                berikutnya. Gunakan hanya pada server milik Anda atau yang Anda punya izin untuk
-                mengujinya.
+                {tr(<>Untuk endpoint Sign/SignAndEncrypt, sertifikat server yang belum dikenal ditolak pada koneksi pertama. Centang "Percayai sertifikat server ini" hanya untuk server yang Anda kenali; setelah itu sertifikatnya disimpan dan dipakai untuk koneksi berikutnya. Gunakan hanya pada server milik Anda atau yang Anda punya izin untuk mengujinya.</>, <>On Sign/SignAndEncrypt endpoints, an unknown server certificate is rejected on the first connection. Tick "Trust this server certificate" only for servers you recognize; the certificate is then stored and used for later connections. Use this only on servers you own or have permission to test.</>)}
               </p>
             </div>
           </div>
@@ -533,7 +530,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
 
         {sub === "browser" &&
           (!connected ? (
-            <div className="empty-state">Hubungkan ke server terlebih dahulu.</div>
+            <div className="empty-state">{tr("Hubungkan ke server terlebih dahulu.", "Connect to a server first.")}</div>
           ) : (
             <div className="results-split">
               <div className="headers-list" style={{ maxHeight: 520 }}>
@@ -565,7 +562,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                         <input
                           type="text"
                           className="url-input"
-                          placeholder="Nilai baru (Write Value)..."
+                          placeholder={tr("Nilai baru (Write Value)...", "New value (Write Value)...")}
                           value={writeVal}
                           onChange={(e) => setWriteVal(e.target.value)}
                         />
@@ -574,15 +571,14 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                           disabled={writing || confirmWrite}
                           onClick={() => setConfirmWrite(true)}
                         >
-                          {writing ? "Menulis..." : "Write Value"}
+                          {writing ? tr("Menulis...", "Writing...") : "Write Value"}
                         </button>
                       </div>
                     )}
                     {selected.node_class === "Variable" && confirmWrite && (
                       <div className="url-bar" style={{ marginTop: 6, alignItems: "center", gap: 8 }}>
                         <span className="help-text" style={{ flex: 1 }}>
-                          Tulis <b>"{writeVal}"</b> ke node <code>{selected.node_id}</code> di{" "}
-                          {connected}? Perubahan langsung berlaku pada perangkat.
+                          {tr(<>Tulis <b>"{writeVal}"</b> ke node <code>{selected.node_id}</code> di{" "} {connected}? Perubahan langsung berlaku pada perangkat.</>, <>Write <b>"{writeVal}"</b> to node <code>{selected.node_id}</code> on {connected}? The change takes effect on the device immediately.</>)}
                         </span>
                         <button
                           className="btn-danger"
@@ -591,16 +587,16 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                             handleWrite();
                           }}
                         >
-                          Ya, tulis
+                          {tr("Ya, tulis", "Yes, write")}
                         </button>
                         <button className="btn-ghost" onClick={() => setConfirmWrite(false)}>
-                          Batal
+                          {tr("Batal", "Cancel")}
                         </button>
                       </div>
                     )}
                   </>
                 ) : (
-                  <div className="empty-state">Pilih node untuk melihat atributnya.</div>
+                  <div className="empty-state">{tr("Pilih node untuk melihat atributnya.", "Select a node to see its attributes.")}</div>
                 )}
               </div>
             </div>
@@ -608,14 +604,14 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
 
         {sub === "monitor" &&
           (!connected ? (
-            <div className="empty-state">Hubungkan ke server terlebih dahulu.</div>
+            <div className="empty-state">{tr("Hubungkan ke server terlebih dahulu.", "Connect to a server first.")}</div>
           ) : (
             <>
               <div className="url-bar">
                 <input
                   type="text"
                   className="url-input"
-                  placeholder="NodeId manual, contoh: ns=2;s=Temperature atau i=2258"
+                  placeholder={tr("NodeId manual, contoh: ns=2;s=Temperature atau i=2258", "Manual NodeId, e.g. ns=2;s=Temperature or i=2258")}
                   value={manualNode}
                   onChange={(e) => setManualNode(e.target.value)}
                 />
@@ -626,7 +622,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                     setManualNode("");
                   }}
                 >
-                  Tambah
+                  {tr("Tambah", "Add")}
                 </button>
                 <input
                   type="number"
@@ -637,12 +633,12 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                   onChange={(e) => setIntervalMs(Number(e.target.value))}
                 />
                 <button className="btn-ghost" onClick={() => setPolling(!polling)}>
-                  {polling ? "Pause" : "Resume"}
+                  {polling ? tr("Jeda", "Pause") : tr("Lanjutkan", "Resume")}
                 </button>
               </div>
               {watch.length === 0 ? (
                 <div className="empty-state">
-                  Belum ada node. Tambahkan dari tab Address Space (tombol + Monitor).
+                  {tr("Belum ada node. Tambahkan dari tab Address Space (tombol + Monitor).", "No nodes yet. Add them from the Address Space tab (+ Monitor button).")}
                 </div>
               ) : (
                 <div className="table-wrapper">
@@ -672,7 +668,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                                 className="btn-xs btn-danger"
                                 onClick={() => removeWatch(id)}
                               >
-                                Hapus
+                                {tr("Hapus", "Remove")}
                               </button>
                             </td>
                           </tr>
@@ -688,9 +684,7 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
         {sub === "scanner" && (
           <>
             <p className="help-text">
-              Memindai port OPC UA, lalu menjalankan GetEndpoints pada port yang terbuka. Target:
-              IP tunggal, rentang (<code>192.168.1.1-50</code>), atau CIDR (<code>/22</code>–<code>/32</code>).
-              Pindai hanya jaringan milik Anda atau yang Anda punya izin tertulis.
+              {tr(<>Memindai port OPC UA, lalu menjalankan GetEndpoints pada port yang terbuka. Target: IP tunggal, rentang (<code>192.168.1.1-50</code>), atau CIDR (<code>/22</code>–<code>/32</code>). Pindai hanya jaringan milik Anda atau yang Anda punya izin tertulis.</>, <>Scans OPC UA ports, then runs GetEndpoints on the open ones. Target: a single IP, a range (<code>192.168.1.1-50</code>) or CIDR (<code>/22</code>–<code>/32</code>). Scan only networks you own or have written permission to test.</>)}
             </p>
             <div className="url-bar">
               <input
@@ -707,14 +701,14 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                 placeholder="4840,4841"
               />
               <button className="btn-primary" disabled={scanning} onClick={runScan}>
-                {scanning ? "Memindai..." : "Mulai Scan"}
+                {scanning ? tr("Memindai...", "Scanning...") : tr("Mulai Scan", "Start Scan")}
               </button>
               <button className="btn-ghost" disabled={!hits?.length} onClick={exportHits}>
                 Export JSON
               </button>
             </div>
             {hits && hits.length === 0 && (
-              <div className="empty-state">Tidak ada OPC UA server ditemukan.</div>
+              <div className="empty-state">{tr("Tidak ada OPC UA server ditemukan.", "No OPC UA servers found.")}</div>
             )}
             {hits?.map((h) => (
               <div key={h.url} className="subcard" style={{ marginBottom: 10 }}>
@@ -733,10 +727,10 @@ export default function OpcPanel({ toast, prefill }: { toast: (m: string) => voi
                       setSub("connect");
                     }}
                   >
-                    Pakai untuk Connect
+                    {tr("Pakai untuk Connect", "Use for Connect")}
                   </button>
                 </div>
-                {h.error && <div className="error-box">{h.error}</div>}
+                {h.error && <div className="error-box">{tb(h.error)}</div>}
                 {h.endpoints.map((ep, i) => (
                   <div key={i} className="mono-small">
                     {ep.security_policy} / {ep.security_mode} — auth: {ep.user_tokens.join(", ")}

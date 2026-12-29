@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import "./App.css";
 import Logo from "./Logo";
 import ThemeToggle from "./ThemeToggle";
+import LanguageMenu from "./LanguageMenu";
 import OpcPanel from "./OpcPanel";
 import MqttPanel from "./MqttPanel";
 import ModbusPanel from "./ModbusPanel";
@@ -9,8 +10,10 @@ import RestPanel from "./RestPanel";
 import CoapPanel from "./CoapPanel";
 import DiscoveryPanel from "./DiscoveryPanel";
 import { Prefill, TabId } from "./common";
+import { tb, tr, useLang } from "./i18n";
 
 function App() {
+  useLang(); // gambar ulang semua panel saat bahasa berganti
   const [activeTab, setActiveTab] = useState<TabId>("opc");
   const [toast, setToast] = useState<string | null>(null);
   const [prefills, setPrefills] = useState<Partial<Record<TabId, Prefill>>>({});
@@ -29,7 +32,7 @@ function App() {
       [tab]: { host, port, nonce: Date.now() },
     }));
     setActiveTab(tab);
-    showToast(`Membuka ${host}:${port} di tab ${tab.toUpperCase()}`);
+    showToast(tr(`Membuka ${host}:${port} di tab ${tab.toUpperCase()}`, `Opening ${host}:${port} in the ${tab.toUpperCase()} tab`));
   };
 
   return (
@@ -41,7 +44,10 @@ function App() {
           <h1>IoT Scanner</h1>
         </div>
 
-        <ThemeToggle />
+        <div className="header-tools">
+          <ThemeToggle />
+          <LanguageMenu />
+        </div>
       </header>
 
       {/* Navigation Tabs */}
@@ -90,7 +96,7 @@ function App() {
         </button>
       </nav>
 
-      {toast && <div className="toast-banner">{toast}</div>}
+      {toast && <div className="toast-banner" role="status">{tb(toast)}</div>}
 
       {activeTab === "opc" && <OpcPanel toast={showToast} prefill={prefills.opc ?? null} />}
       {activeTab === "mqtt" && <MqttPanel toast={showToast} prefill={prefills.mqtt ?? null} />}

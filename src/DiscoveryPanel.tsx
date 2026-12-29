@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { TabId, downloadJson, parsePorts, toStr } from "./common";
+import { tb, tr } from "./i18n";
 
 interface ServiceHit {
   host: string;
@@ -59,7 +60,7 @@ export default function DiscoveryPanel({
         connectTimeoutMs: timeoutMs,
       });
       setHits(res);
-      toast(`Pemindaian selesai: ${res.length} layanan IoT ditemukan.`);
+      toast(tr(`Pemindaian selesai: ${res.length} layanan IoT ditemukan.`, `Scan finished: ${res.length} IoT service(s) found.`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -77,7 +78,7 @@ export default function DiscoveryPanel({
         timeoutMs: 2500,
       });
       setBacDevs(res);
-      toast(`BACnet Who-Is selesai: ${res.length} perangkat I-Am.`);
+      toast(tr(`BACnet Who-Is selesai: ${res.length} perangkat I-Am.`, `BACnet Who-Is finished: ${res.length} I-Am device(s).`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -91,7 +92,7 @@ export default function DiscoveryPanel({
     try {
       const res = await invoke<SsdpDevice[]>("ssdp_discover", { timeoutMs: 2500 });
       setSsdpDevs(res);
-      toast(`SSDP M-SEARCH selesai: ${res.length} perangkat UPnP/IoT merespons.`);
+      toast(tr(`SSDP M-SEARCH selesai: ${res.length} perangkat UPnP/IoT merespons.`, `SSDP M-SEARCH finished: ${res.length} UPnP/IoT device(s) responded.`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -101,16 +102,16 @@ export default function DiscoveryPanel({
 
   const mapTab = (h: ServiceHit): { tab: TabId; label: string } | null => {
     if (h.port === 4840 || h.port === 4841 || h.service.includes("OPC UA")) {
-      return { tab: "opc", label: "Buka di OPC UA" };
+      return { tab: "opc", label: tr("Buka di OPC UA", "Open in OPC UA") };
     }
     if (h.port === 1883 || h.port === 8883 || h.service.includes("MQTT")) {
-      return { tab: "mqtt", label: "Buka di MQTT" };
+      return { tab: "mqtt", label: tr("Buka di MQTT", "Open in MQTT") };
     }
     if (h.port === 502 || h.port === 5020 || h.service.includes("Modbus")) {
-      return { tab: "modbus", label: "Buka di Modbus" };
+      return { tab: "modbus", label: tr("Buka di Modbus", "Open in Modbus") };
     }
     if ([80, 443, 1880, 8080, 8099, 8443].includes(h.port) || h.service.includes("HTTP")) {
-      return { tab: "rest", label: "Buka di REST" };
+      return { tab: "rest", label: tr("Buka di REST", "Open in REST") };
     }
     return null;
   };
@@ -122,8 +123,7 @@ export default function DiscoveryPanel({
           <div>
             <h2>Multi-Protocol IoT Network Scanner</h2>
             <p className="help-text" style={{ marginBottom: 0 }}>
-              Memindai port protokol industri & IoT (OPC UA, MQTT, Modbus, Mitsubishi MC Protocol/SLMP, S7comm, EtherNet/IP,
-              DNP3, IEC-104, AMQP, HTTP/REST) disertai verifikasi fingerprint aktif.
+              {tr(<>Memindai port protokol industri & IoT (OPC UA, MQTT, Modbus, Mitsubishi MC Protocol/SLMP, S7comm, EtherNet/IP, DNP3, IEC-104, AMQP, HTTP/REST) disertai verifikasi fingerprint aktif.</>, <>Scans industrial and IoT protocol ports (OPC UA, MQTT, Modbus, Mitsubishi MC Protocol/SLMP, S7comm, EtherNet/IP, DNP3, IEC-104, AMQP, HTTP/REST) and verifies them with active fingerprinting.</>)}
             </p>
           </div>
           <button
@@ -141,7 +141,7 @@ export default function DiscoveryPanel({
             style={{ width: 240 }}
             value={target}
             onChange={(e) => setTarget(e.target.value)}
-            placeholder="127.0.0.1 atau 192.168.1.0/24"
+            placeholder={tr("127.0.0.1 atau 192.168.1.0/24", "127.0.0.1 or 192.168.1.0/24")}
           />
           <input
             type="text"
@@ -159,12 +159,12 @@ export default function DiscoveryPanel({
             title="Timeout (ms)"
           />
           <button className="btn-primary btn-run" disabled={scanning} onClick={runTcpScan}>
-            {scanning ? "Memindai..." : "Scan Layanan IoT"}
+            {scanning ? tr("Memindai...", "Scanning...") : tr("Scan Layanan IoT", "Scan IoT Services")}
           </button>
         </div>
 
         {hits && hits.length === 0 && (
-          <div className="empty-state">Tidak ditemukan port layanan IoT yang terbuka.</div>
+          <div className="empty-state">{tr("Tidak ditemukan port layanan IoT yang terbuka.", "No open IoT service ports found.")}</div>
         )}
         {hits && hits.length > 0 && (
           <div className="table-wrapper">
@@ -173,10 +173,10 @@ export default function DiscoveryPanel({
                 <tr>
                   <th>Host</th>
                   <th>Port</th>
-                  <th>Protokol / Layanan</th>
-                  <th>Verifikasi</th>
-                  <th>Detail Fingerprint</th>
-                  <th>Aksi</th>
+                  <th>{tr("Protokol / Layanan", "Protocol / Service")}</th>
+                  <th>{tr("Verifikasi", "Verification")}</th>
+                  <th>{tr("Detail Fingerprint", "Fingerprint Details")}</th>
+                  <th>{tr("Aksi", "Action")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -194,7 +194,7 @@ export default function DiscoveryPanel({
                           {h.verified ? "VERIFIED" : "PORT OPEN"}
                         </span>
                       </td>
-                      <td className="mono-small">{h.detail}</td>
+                      <td className="mono-small">{tb(h.detail)}</td>
                       <td>
                         {action && (
                           <button
@@ -220,7 +220,7 @@ export default function DiscoveryPanel({
             <div>
               <h3>BACnet/IP Discovery (UDP Who-Is / I-Am)</h3>
               <p className="help-text" style={{ marginBottom: 0 }}>
-                Standar gedung pintar & HVAC (port UDP 47808).
+                {tr("Standar gedung pintar & HVAC (port UDP 47808).", "Smart building & HVAC standard (UDP port 47808).")}
               </p>
             </div>
           </div>
@@ -230,7 +230,7 @@ export default function DiscoveryPanel({
               className="url-input"
               value={bacTarget}
               onChange={(e) => setBacTarget(e.target.value)}
-              placeholder="192.168.1.255 atau IP perangkat"
+              placeholder={tr("192.168.1.255 atau IP perangkat", "192.168.1.255 or a device IP")}
             />
             <input
               type="number"
@@ -239,18 +239,18 @@ export default function DiscoveryPanel({
               onChange={(e) => setBacPort(Number(e.target.value))}
             />
             <button className="btn-secondary" disabled={bacBusy} onClick={runBacnet}>
-              {bacBusy ? "Menunggu I-Am..." : "Kirim Who-Is"}
+              {bacBusy ? tr("Menunggu I-Am...", "Waiting for I-Am...") : tr("Kirim Who-Is", "Send Who-Is")}
             </button>
           </div>
           {bacDevs &&
             (bacDevs.length === 0 ? (
-              <div className="empty-state">Tidak ada balasan BACnet I-Am.</div>
+              <div className="empty-state">{tr("Tidak ada balasan BACnet I-Am.", "No BACnet I-Am replies.")}</div>
             ) : (
               <div className="table-wrapper">
                 <table className="ua-table">
                   <thead>
                     <tr>
-                      <th>Alamat</th>
+                      <th>{tr("Alamat", "Address")}</th>
                       <th>Device ID</th>
                       <th>Vendor ID</th>
                       <th>Max APDU</th>
@@ -278,16 +278,16 @@ export default function DiscoveryPanel({
             <div>
               <h3>SSDP / UPnP LAN Discovery (UDP 1900)</h3>
               <p className="help-text" style={{ marginBottom: 0 }}>
-                Menemukan gateway IoT, IP camera, dan router pintar di jaringan lokal.
+                {tr("Menemukan gateway IoT, IP camera, dan router pintar di jaringan lokal.", "Finds IoT gateways, IP cameras and smart routers on the local network.")}
               </p>
             </div>
             <button className="btn-secondary" disabled={ssdpBusy} onClick={runSsdp}>
-              {ssdpBusy ? "Mencari..." : "Mulai SSDP M-SEARCH"}
+              {ssdpBusy ? tr("Mencari...", "Searching...") : tr("Mulai SSDP M-SEARCH", "Start SSDP M-SEARCH")}
             </button>
           </div>
           {ssdpDevs &&
             (ssdpDevs.length === 0 ? (
-              <div className="empty-state">Tidak ada perangkat UPnP/SSDP yang merespons.</div>
+              <div className="empty-state">{tr("Tidak ada perangkat UPnP/SSDP yang merespons.", "No UPnP/SSDP devices responded.")}</div>
             ) : (
               <div className="table-wrapper" style={{ maxHeight: 260, overflowY: "auto" }}>
                 <table className="ua-table">

@@ -1,6 +1,6 @@
 [package]
 name = "iot-scanner"
-version = "0.1.1"
+version = "0.2.0"
 description = "IoT/OT scanner dan client untuk Windows, Ubuntu, dan Raspberry Pi OS"
 license = "Apache-2.0"
 repository = "https://github.com/neocor7ex/iot-scanner"

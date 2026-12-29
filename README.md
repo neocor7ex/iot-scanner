@@ -12,7 +12,7 @@ One desktop app to find, identify and talk to industrial and IoT devices. It rep
   <img src="docs/discovery-dark.png" alt="Network scan results">
 </picture>
 
-<sub>Screenshots use sample data and documentation-only IP addresses. The interface is currently in Indonesian.</sub>
+<sub>Screenshots use sample data and documentation-only IP addresses. They show the Indonesian interface; English is one click away in the header.</sub>
 
 ## What it does
 
@@ -44,6 +44,7 @@ The scanner identifies services from **what they answer**, not just the port num
 - **Near-zero idle cost.** Idle CPU went from about 15% to 0.3% of one core on a Windows 11 laptop, measured across the app and its WebView2 processes.
 - **Bounded memory under load.** MQTT messages are pulled in batches from a capped buffer. The UI was exercised with a simulated 1,500 messages/s across 1,200 topics.
 - **Tested against real protocol servers.** Integration tests run the client code against live OPC UA, MQTT, Modbus, CoAP and HTTP servers in CI, not only against mocks.
+- **English and Indonesian.** Switch from the globe menu in the header. Scan results and error messages already on screen change language too.
 - **Readable on the shop floor.** Light, dark and automatic themes from the header. Red is reserved for faults, so an OFF coil or an idle connection stays neutral.
 - **Cautious with equipment.** OPC UA writes and retained MQTT messages need confirmation. Unknown OPC UA server certificates are rejected until the user trusts them. Private keys stay in the user's own data folder.
 
@@ -88,7 +89,7 @@ Integration tests need the servers in `tools/`: run `pip install -r tools/requir
 
 ## Project status
 
-Version 0.1.1. Verified on Windows 11 and against software protocol servers. It has **not yet been validated on physical PLCs**, so try it on a test bench before using it near production equipment.
+Version 0.2.0. Verified on Windows 11 and against software protocol servers. It has **not yet been validated on physical PLCs**, so try it on a test bench before using it near production equipment.
 
 ## Responsible use
 

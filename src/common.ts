@@ -1,3 +1,5 @@
+import { tb } from "./i18n";
+
 export type TabId =
   | "opc"
   | "mqtt"
@@ -29,7 +31,7 @@ export const fmtTime = (ms: number): string => {
 };
 
 export function downloadJson(name: string, data: unknown) {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify(data, (_, v) => (typeof v === "string" ? tb(v) : v), 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = name;

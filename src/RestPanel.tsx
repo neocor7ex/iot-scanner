@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Prefill, toStr } from "./common";
+import { tb, tr } from "./i18n";
 
 interface RestResponse {
   status: number;
@@ -94,7 +95,7 @@ export default function RestPanel({
         insecureTls,
       });
       setProbes(hits);
-      toast(`Probe REST selesai: ${hits.length} endpoint aktif ditemukan.`);
+      toast(tr(`Probe REST selesai: ${hits.length} endpoint aktif ditemukan.`, `REST probe finished: ${hits.length} active endpoint(s) found.`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -109,7 +110,7 @@ export default function RestPanel({
           <div>
             <h2>REST / HTTP IoT API Scanner & Client</h2>
             <p className="help-text" style={{ marginBottom: 0 }}>
-              Uji REST endpoint perangkat IoT/Gateway (mendukung Basic Auth, Bearer Token, dan Self-Signed TLS).
+              {tr("Uji REST endpoint perangkat IoT/Gateway (mendukung Basic Auth, Bearer Token, dan Self-Signed TLS).", "Test REST endpoints of IoT devices and gateways (supports Basic Auth, Bearer Token and self-signed TLS).")}
             </p>
           </div>
           <div className="preset-buttons">
@@ -145,16 +146,16 @@ export default function RestPanel({
             placeholder="http://192.168.1.10:8080/api/v1/status"
           />
           <button className="btn-primary btn-run" disabled={sending} onClick={sendRequest}>
-            {sending ? "Mengirim..." : "Kirim Request"}
+            {sending ? tr("Mengirim...", "Sending...") : tr("Kirim Request", "Send Request")}
           </button>
         </div>
 
         <div className="grid-3">
           <div className="subcard">
-            <h3>Autentikasi API</h3>
-            <label className="field-label">Tipe Auth</label>
+            <h3>{tr("Autentikasi API", "API Authentication")}</h3>
+            <label className="field-label">{tr("Tipe Auth", "Auth Type")}</label>
             <select value={authKind} onChange={(e) => setAuthKind(e.target.value)}>
-              <option value="none">Tanpa Autentikasi</option>
+              <option value="none">{tr("Tanpa Autentikasi", "No Authentication")}</option>
               <option value="bearer">Bearer Token / API Key</option>
               <option value="basic">HTTP Basic Auth</option>
             </select>
@@ -185,7 +186,7 @@ export default function RestPanel({
           </div>
 
           <div className="subcard">
-            <h3>Header & Opsi TLS</h3>
+            <h3>{tr("Header & Opsi TLS", "Headers & TLS Options")}</h3>
             <div className="row-2">
               <input
                 type="text"
@@ -207,7 +208,7 @@ export default function RestPanel({
                   checked={insecureTls}
                   onChange={(e) => setInsecureTls(e.target.checked)}
                 />
-                Izinkan Self-Signed TLS
+                {tr("Izinkan Self-Signed TLS", "Allow Self-Signed TLS")}
               </label>
               <label className="checkbox-label">
                 <input
@@ -221,7 +222,7 @@ export default function RestPanel({
           </div>
 
           <div className="subcard">
-            <h3>Auto-Discover Endpoint IoT</h3>
+            <h3>{tr("Auto-Discover Endpoint IoT", "Auto-Discover IoT Endpoints")}</h3>
             <div className="url-bar" style={{ marginBottom: 4 }}>
               <input
                 type="text"
@@ -231,12 +232,11 @@ export default function RestPanel({
                 placeholder="http://127.0.0.1:8099"
               />
               <button className="btn-secondary" disabled={probing} onClick={runProbe}>
-                {probing ? "Scanning..." : "Scan Path"}
+                {probing ? tr("Memindai...", "Scanning...") : "Scan Path"}
               </button>
             </div>
             <span className="help-text" style={{ marginBottom: 0 }}>
-              Memindai 20 path umum IoT (<code>/api</code>, <code>/health</code>,{" "}
-              <code>/metrics</code>, <code>/swagger.json</code>, <code>/devices</code>).
+              {tr(<>Memindai 20 path umum IoT (<code>/api</code>, <code>/health</code>,{" "} <code>/metrics</code>, <code>/swagger.json</code>, <code>/devices</code>).</>, <>Scans 20 common IoT paths (<code>/api</code>, <code>/health</code>,{" "}<code>/metrics</code>, <code>/swagger.json</code>, <code>/devices</code>).</>)}
             </span>
           </div>
         </div>
@@ -255,9 +255,9 @@ export default function RestPanel({
 
         {probes && (
           <div className="subcard" style={{ marginTop: 12 }}>
-            <h3>Hasil Auto-Discover Endpoint ({probes.length} ditemukan)</h3>
+            <h3>{tr(`Hasil Auto-Discover Endpoint (${probes.length} ditemukan)`, `Auto-Discover Results (${probes.length} found)`)}</h3>
             {probes.length === 0 ? (
-              <div className="help-text">Tidak ada endpoint standar yang merespons 2xx/3xx/401.</div>
+              <div className="help-text">{tr("Tidak ada endpoint standar yang merespons 2xx/3xx/401.", "No standard endpoint responded with 2xx/3xx/401.")}</div>
             ) : (
               <div className="table-wrapper">
                 <table className="ua-table">
@@ -266,8 +266,8 @@ export default function RestPanel({
                       <th>Path</th>
                       <th>Status</th>
                       <th>Content-Type</th>
-                      <th>Ukuran</th>
-                      <th>Keterangan</th>
+                      <th>{tr("Ukuran", "Size")}</th>
+                      <th>{tr("Keterangan", "Note")}</th>
                       <th></th>
                     </tr>
                   </thead>
@@ -286,7 +286,7 @@ export default function RestPanel({
                         </td>
                         <td className="mono-small">{p.content_type || "-"}</td>
                         <td>{p.size_bytes} B</td>
-                        <td>{p.note}</td>
+                        <td>{tb(p.note)}</td>
                         <td>
                           <button
                             className="btn-xs btn-primary"
@@ -294,7 +294,7 @@ export default function RestPanel({
                               setUrl(`${probeUrl.replace(/\/$/, "")}${p.path}`)
                             }
                           >
-                            Buka
+                            {tr("Buka", "Open")}
                           </button>
                         </td>
                       </tr>
@@ -324,7 +324,7 @@ export default function RestPanel({
                   {resp.duration_ms} ms • {resp.size_bytes} B
                 </span>
               </div>
-              <pre className="response-pre">{resp.body || "(Kosong)"}</pre>
+              <pre className="response-pre">{resp.body || tr("(Kosong)", "(Empty)")}</pre>
             </div>
             <div className="subcard">
               <h3>Response Headers ({resp.headers.length})</h3>

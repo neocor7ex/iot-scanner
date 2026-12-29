@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Prefill, downloadJson, parsePorts, pollLoop, toStr } from "./common";
+import { tb, tr } from "./i18n";
 
 interface ModbusReadResult {
   function: number;
@@ -101,7 +102,7 @@ export default function ModbusPanel({
         timeoutMs: 800,
       });
       setHits(res);
-      toast(`Scan Modbus selesai: ${res.length} endpoint terbuka.`);
+      toast(tr(`Scan Modbus selesai: ${res.length} endpoint terbuka.`, `Modbus scan finished: ${res.length} open endpoint(s).`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -118,7 +119,7 @@ export default function ModbusPanel({
           <div>
             <h2>Modbus TCP Explorer & Unit Scanner</h2>
             <p className="help-text" style={{ marginBottom: 0 }}>
-              Mendukung Function Code 01–04 (Read-Only) serta identifikasi perangkat FC 43 / MEI 0x0E.
+              {tr("Mendukung Function Code 01–04 (Read-Only) serta identifikasi perangkat FC 43 / MEI 0x0E.", "Supports Function Codes 01–04 (read-only) and device identification with FC 43 / MEI 0x0E.")}
             </p>
           </div>
           <div className="preset-buttons">
@@ -141,10 +142,10 @@ export default function ModbusPanel({
           <>
             <div className="grid-3">
               <div className="subcard">
-                <h3>Target Modbus TCP</h3>
+                <h3>{tr("Target Modbus TCP", "Modbus TCP Target")}</h3>
                 <div className="row-2">
                   <div>
-                    <label className="field-label">Host / IP PLC</label>
+                    <label className="field-label">{tr("Host / IP PLC", "PLC Host / IP")}</label>
                     <input
                       type="text"
                       value={host}
@@ -186,7 +187,7 @@ export default function ModbusPanel({
               </div>
 
               <div className="subcard">
-                <h3>Function & Rentang Alamat</h3>
+                <h3>{tr("Function & Rentang Alamat", "Function & Address Range")}</h3>
                 <label className="field-label">Function Code</label>
                 <select value={fnCode} onChange={(e) => setFnCode(Number(e.target.value))}>
                   <option value={3}>FC 03 - Read Holding Registers (4x)</option>
@@ -206,7 +207,7 @@ export default function ModbusPanel({
                     />
                   </div>
                   <div>
-                    <label className="field-label">Jumlah (Quantity)</label>
+                    <label className="field-label">{tr("Jumlah (Quantity)", "Quantity")}</label>
                     <input
                       type="number"
                       min={1}
@@ -219,10 +220,10 @@ export default function ModbusPanel({
               </div>
 
               <div className="subcard">
-                <h3>Eksekusi & Frame ADU</h3>
+                <h3>{tr("Eksekusi & Frame ADU", "Execution & ADU Frame")}</h3>
                 <div className="preset-buttons">
                   <button className="btn-primary" disabled={reading} onClick={readNow}>
-                    {reading ? "Membaca..." : "Baca Sekarang"}
+                    {reading ? tr("Membaca...", "Reading...") : tr("Baca Sekarang", "Read Now")}
                   </button>
                   <button
                     className={polling ? "btn-danger" : "btn-secondary"}
@@ -234,7 +235,7 @@ export default function ModbusPanel({
                 {result && (
                   <div style={{ marginTop: 6 }}>
                     <div className="mono-small">
-                      Waktu respons: <strong>{result.duration_ms} ms</strong>
+                      {tr("Waktu respons", "Response time")}: <strong>{result.duration_ms} ms</strong>
                     </div>
                     <div className="mono-small">TX: {result.request_hex}</div>
                     <div className="mono-small">RX: {result.response_hex}</div>
@@ -283,7 +284,7 @@ export default function ModbusPanel({
                         <tr>
                           <th>Address</th>
                           <th>Status Bit</th>
-                          <th>Nilai</th>
+                          <th>{tr("Nilai", "Value")}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -310,8 +311,7 @@ export default function ModbusPanel({
         {sub === "scanner" && (
           <>
             <p className="help-text">
-              Memindai port Modbus TCP (default <code>502,5020</code>) dan menguji rentang Unit ID
-              menggunakan FC 03 serta membaca identifikasi perangkat (FC 43 / MEI 0x0E).
+              {tr(<>Memindai port Modbus TCP (default <code>502,5020</code>) dan menguji rentang Unit ID menggunakan FC 03 serta membaca identifikasi perangkat (FC 43 / MEI 0x0E).</>, <>Scans Modbus TCP ports (default <code>502,5020</code>), tests the Unit ID range with FC 03 and reads the device identification (FC 43 / MEI 0x0E).</>)}
             </p>
             <div className="url-bar">
               <input
@@ -319,7 +319,7 @@ export default function ModbusPanel({
                 className="url-input"
                 value={scanTarget}
                 onChange={(e) => setScanTarget(e.target.value)}
-                placeholder="127.0.0.1 atau 192.168.1.1-50"
+                placeholder={tr("127.0.0.1 atau 192.168.1.1-50", "127.0.0.1 or 192.168.1.1-50")}
               />
               <input
                 type="text"
@@ -335,7 +335,7 @@ export default function ModbusPanel({
                 max={247}
                 value={unitStart}
                 onChange={(e) => setUnitStart(Number(e.target.value))}
-                title="Unit ID Awal"
+                title={tr("Unit ID Awal", "First Unit ID")}
               />
               <input
                 type="number"
@@ -344,10 +344,10 @@ export default function ModbusPanel({
                 max={247}
                 value={unitEnd}
                 onChange={(e) => setUnitEnd(Number(e.target.value))}
-                title="Unit ID Akhir"
+                title={tr("Unit ID Akhir", "Last Unit ID")}
               />
               <button className="btn-primary" disabled={scanning} onClick={runScan}>
-                {scanning ? "Memindai..." : "Mulai Scan"}
+                {scanning ? tr("Memindai...", "Scanning...") : tr("Mulai Scan", "Start Scan")}
               </button>
               <button
                 className="btn-ghost"
@@ -359,7 +359,7 @@ export default function ModbusPanel({
             </div>
 
             {hits && hits.length === 0 && (
-              <div className="empty-state">Tidak ditemukan perangkat Modbus TCP yang terbuka.</div>
+              <div className="empty-state">{tr("Tidak ditemukan perangkat Modbus TCP yang terbuka.", "No open Modbus TCP devices found.")}</div>
             )}
             {hits?.map((h) => (
               <div key={`${h.host}:${h.port}`} className="subcard" style={{ marginBottom: 10 }}>
@@ -376,17 +376,17 @@ export default function ModbusPanel({
                       setSub("reader");
                     }}
                   >
-                    Buka di Reader
+                    {tr("Buka di Reader", "Open in Reader")}
                   </button>
                 </div>
                 {h.units.length === 0 ? (
                   <div className="help-text">
-                    Port TCP terbuka, namun tidak ada Unit ID pada rentang {unitStart}..{unitEnd} yang merespons.
+                    {tr(<>Port TCP terbuka, namun tidak ada Unit ID pada rentang {unitStart}..{unitEnd} yang merespons.</>, <>The TCP port is open, but no Unit ID in the range {unitStart}..{unitEnd} responded.</>)}
                   </div>
                 ) : (
                   h.units.map((u) => (
                     <div key={u.unit_id} className="mono-small">
-                      • <strong>Unit ID {u.unit_id}</strong>: {u.status}
+                      • <strong>Unit ID {u.unit_id}</strong>: {tb(u.status)}
                       {u.device_id.length > 0 &&
                         ` — [${u.device_id.map(([k, v]) => `${k}: ${v}`).join(", ")}]`}
                     </div>

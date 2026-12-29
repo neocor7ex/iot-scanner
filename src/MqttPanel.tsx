@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Prefill, fmtTime, pollLoop, toStr } from "./common";
+import { tb, tr, useLang } from "./i18n";
 
 interface MqttMessage {
   seq: number;
@@ -49,10 +50,11 @@ const TopicRow = memo(function TopicRow({
   info: TopicInfo;
   onPick: (t: string) => void;
 }) {
+  useLang();
   return (
     <tr className="clickable-row" onClick={() => onPick(topic)}>
       <td className="mono-small">
-        <button type="button" className="cell-btn" title="Pakai sebagai topic publish">
+        <button type="button" className="cell-btn" title={tr("Pakai sebagai topic publish", "Use as publish topic")}>
           {topic}
         </button>{" "}
         {info.retain && <span className="badge status-warn">retain</span>}
@@ -97,6 +99,7 @@ const MessageView = memo(function MessageView({
   filter: string;
   onPick: (t: string) => void;
 }) {
+  useLang();
   const q = filter.trim().toLowerCase();
   const shownTopics = useMemo(
     () =>
@@ -122,7 +125,7 @@ const MessageView = memo(function MessageView({
     if (shownTopics.length === 0) {
       return (
         <div className="empty-state">
-          Belum ada pesan. Connect lalu subscribe ke topic (mis. <code>#</code>).
+          {tr(<>Belum ada pesan. Connect lalu subscribe ke topic (mis. <code>#</code>).</>, <>No messages yet. Connect, then subscribe to a topic (e.g. <code>#</code>).</>)}
         </div>
       );
     }
@@ -133,9 +136,9 @@ const MessageView = memo(function MessageView({
             <thead>
               <tr>
                 <th>Topic</th>
-                <th>Nilai Terakhir</th>
-                <th>Jumlah</th>
-                <th>Waktu</th>
+                <th>{tr("Nilai Terakhir", "Last Value")}</th>
+                <th>{tr("Jumlah", "Count")}</th>
+                <th>{tr("Waktu", "Time")}</th>
               </tr>
             </thead>
             <tbody>
@@ -147,23 +150,23 @@ const MessageView = memo(function MessageView({
         </div>
         {shownTopics.length > MAX_TOPIC_ROWS && (
           <p className="help-text">
-            Menampilkan {MAX_TOPIC_ROWS} dari {shownTopics.length} topik. Gunakan filter untuk mempersempit.
+            {tr(<>Menampilkan {MAX_TOPIC_ROWS} dari {shownTopics.length} topik. Gunakan filter untuk mempersempit.</>, <>Showing {MAX_TOPIC_ROWS} of {shownTopics.length} topics. Use the filter to narrow them down.</>)}
           </p>
         )}
       </>
     );
   }
-  if (shownMessages.length === 0) return <div className="empty-state">Belum ada pesan.</div>;
+  if (shownMessages.length === 0) return <div className="empty-state">{tr("Belum ada pesan.", "No messages yet.")}</div>;
   return (
     <div className="table-wrapper" style={{ maxHeight: 420, overflowY: "auto" }}>
       <table className="ua-table">
         <thead>
           <tr>
-            <th>Waktu</th>
+            <th>{tr("Waktu", "Time")}</th>
             <th>Topic</th>
             <th>Payload</th>
             <th>QoS</th>
-            <th>Ukuran</th>
+            <th>{tr("Ukuran", "Size")}</th>
           </tr>
         </thead>
         <tbody>
@@ -298,7 +301,7 @@ export default function MqttPanel({
   const disconnect = async () => {
     await invoke("mqtt_disconnect");
     setStatus(null);
-    toast("Terputus dari broker.");
+    toast(tr("Terputus dari broker.", "Disconnected from the broker."));
   };
 
   const subscribe = async () => {
@@ -320,7 +323,7 @@ export default function MqttPanel({
   const publish = async () => {
     try {
       await invoke("mqtt_publish", { topic: pubTopic, payload: pubPayload, qos: pubQos, retain: pubRetain });
-      toast(`Dipublikasikan ke ${pubTopic}`);
+      toast(tr(`Dipublikasikan ke ${pubTopic}`, `Published to ${pubTopic}`));
     } catch (e) {
       toast(toStr(e));
     }
@@ -347,11 +350,11 @@ export default function MqttPanel({
           <h2>
             MQTT Client{" "}
             <span className={`badge ${status?.connected ? "status-alive" : status ? "status-warn" : "status-idle"}`}>
-              {status ? (status.connected ? `Terhubung: ${status.label}` : "Menyambung ulang...") : "Tidak terhubung"}
+              {status ? (status.connected ? tr(`Terhubung: ${status.label}`, `Connected: ${status.label}`) : tr("Menyambung ulang...", "Reconnecting...")) : tr("Tidak terhubung", "Not connected")}
             </span>
           </h2>
         </div>
-        {status?.error && !status.connected && <div className="error-box">{status.error}</div>}
+        {status?.error && !status.connected && <div className="error-box">{tb(status.error)}</div>}
 
         <div className="grid-3">
           <div className="subcard">
@@ -368,7 +371,7 @@ export default function MqttPanel({
             </div>
             <div className="row-2">
               <div>
-                <label className="field-label">Username (opsional)</label>
+                <label className="field-label">{tr("Username (opsional)", "Username (optional)")}</label>
                 <input type="text" value={user} onChange={(e) => setUser(e.target.value)} />
               </div>
               <div>
@@ -376,21 +379,21 @@ export default function MqttPanel({
                 <input type="password" value={pass} onChange={(e) => setPass(e.target.value)} />
               </div>
             </div>
-            <label className="field-label">Client ID (kosong = otomatis)</label>
+            <label className="field-label">{tr("Client ID (kosong = otomatis)", "Client ID (empty = automatic)")}</label>
             <input type="text" value={clientId} onChange={(e) => setClientId(e.target.value)} />
             <label className="checkbox-label">
               <input type="checkbox" checked={tls} onChange={(e) => setTls(e.target.checked)} />
-              TLS (umumnya port 8883)
+              {tr("TLS (umumnya port 8883)", "TLS (usually port 8883)")}
             </label>
             <div className="preset-buttons">
               <button className="btn-primary" disabled={busy} onClick={connect}>
-                {busy ? "Menghubungkan..." : "Connect"}
+                {busy ? tr("Menghubungkan...", "Connecting...") : "Connect"}
               </button>
               <button className="btn-danger" disabled={!status} onClick={disconnect}>
                 Disconnect
               </button>
               <button className="btn-secondary" disabled={probing} onClick={runProbe}>
-                {probing ? "Menguji..." : "Uji Broker"}
+                {probing ? tr("Menguji...", "Testing...") : tr("Uji Broker", "Test Broker")}
               </button>
             </div>
           </div>
@@ -398,7 +401,7 @@ export default function MqttPanel({
           <div className="subcard">
             <h3>Subscribe</h3>
             <div className="url-bar" style={{ marginBottom: 0 }}>
-              <input type="text" className="url-input" value={subTopic} onChange={(e) => setSubTopic(e.target.value)} placeholder="topic/+/sensor atau #" />
+              <input type="text" className="url-input" value={subTopic} onChange={(e) => setSubTopic(e.target.value)} placeholder={tr("topic/+/sensor atau #", "topic/+/sensor or #")} />
               <select style={{ width: 80 }} value={subQos} onChange={(e) => setSubQos(Number(e.target.value))}>
                 <option value={0}>QoS 0</option>
                 <option value={1}>QoS 1</option>
@@ -409,11 +412,11 @@ export default function MqttPanel({
               </button>
             </div>
             <div className="sim-mini-badges">
-              {subs.length === 0 && <span>Belum ada subscription</span>}
+              {subs.length === 0 && <span>{tr("Belum ada subscription", "No subscriptions yet")}</span>}
               {subs.map(([t, qos]) => (
                 <span key={t} className="sub-chip">
                   {t} (QoS {qos})
-                  <button type="button" aria-label={`Berhenti subscribe ${t}`} title="Unsubscribe" onClick={() => unsubscribe(t)}>
+                  <button type="button" aria-label={tr(`Berhenti subscribe ${t}`, `Unsubscribe from ${t}`)} title="Unsubscribe" onClick={() => unsubscribe(t)}>
                     ✕
                   </button>
                 </span>
@@ -446,8 +449,7 @@ export default function MqttPanel({
             {confirmPub && (
               <div className="url-bar" style={{ marginTop: 6, alignItems: "center", gap: 8 }}>
                 <span className="help-text" style={{ flex: 1 }}>
-                  Publish dengan <b>Retain</b> ke <code>{pubTopic}</code>? Pesan akan disimpan broker dan
-                  diterima setiap subscriber baru sampai ditimpa.
+                  {tr(<>Publish dengan <b>Retain</b> ke <code>{pubTopic}</code>? Pesan akan disimpan broker dan diterima setiap subscriber baru sampai ditimpa.</>, <>Publish with <b>Retain</b> to <code>{pubTopic}</code>? The broker stores the message and sends it to every new subscriber until it is overwritten.</>)}
                 </span>
                 <button
                   className="btn-danger"
@@ -456,10 +458,10 @@ export default function MqttPanel({
                     publish();
                   }}
                 >
-                  Ya, publish
+                  {tr("Ya, publish", "Yes, publish")}
                 </button>
                 <button className="btn-ghost" onClick={() => setConfirmPub(false)}>
-                  Batal
+                  {tr("Batal", "Cancel")}
                 </button>
               </div>
             )}
@@ -469,16 +471,16 @@ export default function MqttPanel({
         {probe && (
           <div className="subcard" style={{ marginTop: 12 }}>
             <div className="card-header-row">
-              <h3>Hasil Uji Broker</h3>
+              <h3>{tr("Hasil Uji Broker", "Broker Test Result")}</h3>
               <span className={`badge ${probe.accepted ? (probe.anonymous ? "status-warn" : "status-alive") : "status-dead"}`}>
-                {probe.accepted ? (probe.anonymous ? "Anonim diterima" : "Login diterima") : "Ditolak / gagal"}
+                {probe.accepted ? (probe.anonymous ? tr("Anonim diterima", "Anonymous accepted") : tr("Login diterima", "Login accepted")) : tr("Ditolak / gagal", "Rejected / failed")}
               </span>
             </div>
-            <div>{probe.message}</div>
-            {probe.broker_version && <div className="mono-small">Versi broker: {probe.broker_version}</div>}
+            <div>{tb(probe.message)}</div>
+            {probe.broker_version && <div className="mono-small">{tr("Versi broker", "Broker version")}: {probe.broker_version}</div>}
             {probe.accepted && probe.anonymous && (
               <div className="help-text">
-                Broker menerima koneksi tanpa autentikasi. Pada lingkungan produksi ini sebaiknya dinonaktifkan.
+                {tr("Broker menerima koneksi tanpa autentikasi. Pada lingkungan produksi ini sebaiknya dinonaktifkan.", "The broker accepts connections without authentication. This should be disabled in production.")}
               </div>
             )}
             <div className="headers-list" style={{ maxHeight: 160 }}>
@@ -497,16 +499,16 @@ export default function MqttPanel({
         <div className="card-header-row">
           <div className="preset-buttons">
             <button className={view === "topics" ? "btn-primary" : "btn-ghost"} onClick={() => setView("topics")}>
-              Topik ({topicCount})
+              {tr("Topik", "Topics")} ({topicCount})
             </button>
             <button className={view === "log" ? "btn-primary" : "btn-ghost"} onClick={() => setView("log")}>
-              Log Pesan ({messages.length})
+              {tr("Log Pesan", "Message Log")} ({messages.length})
             </button>
           </div>
           <div className="filter-bar">
             <input type="text" placeholder="Filter topic / payload..." value={filter} onChange={(e) => setFilter(e.target.value)} />
             <button className="btn-ghost" onClick={() => setPaused(!paused)}>
-              {paused ? "Resume" : "Pause"}
+              {paused ? tr("Lanjutkan", "Resume") : tr("Jeda", "Pause")}
             </button>
             <button
               className="btn-ghost"
@@ -516,7 +518,7 @@ export default function MqttPanel({
                 await invoke("mqtt_clear").catch(() => {});
               }}
             >
-              Bersihkan
+              {tr("Bersihkan", "Clear")}
             </button>
           </div>
         </div>

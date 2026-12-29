@@ -1,10 +1,11 @@
 import { ReactNode } from "react";
+import { tr } from "./i18n";
 import { ThemeChoice, useTheme } from "./theme";
 
-const OPTIONS: { id: ThemeChoice; label: string; icon: ReactNode }[] = [
+const OPTIONS: { id: ThemeChoice; label: () => string; icon: ReactNode }[] = [
   {
     id: "light",
-    label: "Tema terang",
+    label: () => tr("Tema terang", "Light theme"),
     icon: (
       <>
         <circle cx="12" cy="12" r="4" />
@@ -14,12 +15,12 @@ const OPTIONS: { id: ThemeChoice; label: string; icon: ReactNode }[] = [
   },
   {
     id: "dark",
-    label: "Tema gelap",
+    label: () => tr("Tema gelap", "Dark theme"),
     icon: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />,
   },
   {
     id: "auto",
-    label: "Tema otomatis, ikut perangkat",
+    label: () => tr("Tema otomatis, ikut perangkat", "Automatic theme, follows the device"),
     icon: (
       <>
         <circle cx="12" cy="12" r="8" />
@@ -32,14 +33,14 @@ const OPTIONS: { id: ThemeChoice; label: string; icon: ReactNode }[] = [
 export default function ThemeToggle() {
   const [choice, setChoice] = useTheme();
   return (
-    <div className="theme-toggle" role="group" aria-label="Tema warna">
+    <div className="theme-toggle" role="group" aria-label={tr("Tema warna", "Color theme")}>
       {OPTIONS.map((o) => (
         <button
           key={o.id}
           type="button"
-          aria-label={o.label}
+          aria-label={o.label()}
           aria-pressed={choice === o.id}
-          title={o.label}
+          title={o.label()}
           onClick={() => setChoice(o.id)}
         >
           <svg

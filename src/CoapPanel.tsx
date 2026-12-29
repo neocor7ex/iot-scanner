@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Prefill, toStr } from "./common";
+import { tr } from "./i18n";
 
 interface CoapResponse {
   code: string;
@@ -80,7 +81,7 @@ export default function CoapPanel({
         timeoutMs,
       });
       setResources(res);
-      toast(`Ditemukan ${res.length} resource CoAP di /.well-known/core`);
+      toast(tr(`Ditemukan ${res.length} resource CoAP di /.well-known/core`, `Found ${res.length} CoAP resource(s) in /.well-known/core`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -93,7 +94,7 @@ export default function CoapPanel({
     try {
       const res = await invoke<CoapNode[]>("coap_multicast", { timeoutMs: 2500 });
       setNodes(res);
-      toast(`CoAP multicast selesai: ${res.length} perangkat merespons.`);
+      toast(tr(`CoAP multicast selesai: ${res.length} perangkat merespons.`, `CoAP multicast finished: ${res.length} device(s) responded.`));
     } catch (e) {
       toast(toStr(e));
     } finally {
@@ -108,8 +109,7 @@ export default function CoapPanel({
           <div>
             <h2>CoAP Client & Resource Discovery (RFC 7252 / UDP 5683)</h2>
             <p className="help-text" style={{ marginBottom: 0 }}>
-              Protokol ringan berbasis UDP untuk sensor IoT constrained, lengkap dengan{" "}
-              <code>/.well-known/core</code> dan multicast discovery.
+              {tr(<>Protokol ringan berbasis UDP untuk sensor IoT constrained, lengkap dengan{" "} <code>/.well-known/core</code> dan multicast discovery.</>, <>A lightweight UDP protocol for constrained IoT sensors, with <code>/.well-known/core</code> and multicast discovery.</>)}
             </p>
           </div>
           <div className="preset-buttons">
@@ -163,38 +163,38 @@ export default function CoapPanel({
             placeholder="query (k=v)"
           />
           <button className="btn-primary" disabled={busy} onClick={() => send()}>
-            Kirim CoAP
+            {tr("Kirim CoAP", "Send CoAP")}
           </button>
         </div>
 
         {["POST", "PUT"].includes(method) && (
           <div style={{ marginBottom: 12 }}>
-            <label className="field-label">Payload CoAP</label>
+            <label className="field-label">{tr("Payload CoAP", "CoAP Payload")}</label>
             <input
               type="text"
               value={payload}
               onChange={(e) => setPayload(e.target.value)}
-              placeholder="Contoh: on / off / JSON"
+              placeholder={tr("Contoh: on / off / JSON", "Example: on / off / JSON")}
             />
           </div>
         )}
 
         <div className="results-split">
           <div className="subcard">
-            <h3>Daftar Resource CoAP (/.well-known/core)</h3>
+            <h3>{tr("Daftar Resource CoAP (/.well-known/core)", "CoAP Resources (/.well-known/core)")}</h3>
             {!resources ? (
               <div className="empty-state">
-                Klik <b>Discover /.well-known/core</b> untuk memuat daftar sensor/aktuator CoAP.
+                {tr(<>Klik <b>Discover /.well-known/core</b> untuk memuat daftar sensor/aktuator CoAP.</>, <>Click <b>Discover /.well-known/core</b> to load the list of CoAP sensors and actuators.</>)}
               </div>
             ) : resources.length === 0 ? (
-              <div className="empty-state">Tidak ada resource dikembalikan.</div>
+              <div className="empty-state">{tr("Tidak ada resource dikembalikan.", "No resources returned.")}</div>
             ) : (
               <div className="table-wrapper">
                 <table className="ua-table">
                   <thead>
                     <tr>
                       <th>URI Path</th>
-                      <th>Atribut (RFC 6690)</th>
+                      <th>{tr("Atribut (RFC 6690)", "Attributes (RFC 6690)")}</th>
                       <th></th>
                     </tr>
                   </thead>
@@ -227,7 +227,7 @@ export default function CoapPanel({
 
           <div className="subcard">
             <div className="card-header-row">
-              <h3>Respons CoAP</h3>
+              <h3>{tr("Respons CoAP", "CoAP Response")}</h3>
               {resp && (
                 <span className={`badge ${resp.success ? "status-alive" : "status-warn"}`}>
                   {resp.code} ({resp.duration_ms} ms)
@@ -235,13 +235,13 @@ export default function CoapPanel({
               )}
             </div>
             {!resp ? (
-              <div className="empty-state">Belum ada request CoAP dikirim.</div>
+              <div className="empty-state">{tr("Belum ada request CoAP dikirim.", "No CoAP request sent yet.")}</div>
             ) : (
               <>
                 <div className="mono-small" style={{ marginBottom: 6 }}>
                   Format: {resp.content_format || "raw"} • {resp.size_bytes} bytes
                 </div>
-                <pre className="response-pre">{resp.payload || "(Payload kosong)"}</pre>
+                <pre className="response-pre">{resp.payload || tr("(Payload kosong)", "(Empty payload)")}</pre>
                 {resp.payload_hex && (
                   <div className="mono-small" style={{ marginTop: 6 }}>
                     HEX: {resp.payload_hex}
@@ -254,11 +254,11 @@ export default function CoapPanel({
 
         {nodes && (
           <div className="subcard" style={{ marginTop: 12 }}>
-            <h3>Hasil Multicast Discovery ({nodes.length} node)</h3>
+            <h3>{tr("Hasil Multicast Discovery", "Multicast Discovery Results")} ({nodes.length} node)</h3>
             {nodes.map((n) => (
               <div key={n.address} className="mono-small">
                 • <strong>{n.address}</strong>:{" "}
-                {n.resources.map((r) => r.path).join(", ") || "(tanpa daftar resource)"}
+                {n.resources.map((r) => r.path).join(", ") || tr("(tanpa daftar resource)", "(no resource list)")}
               </div>
             ))}
           </div>

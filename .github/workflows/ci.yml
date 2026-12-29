@@ -49,6 +49,7 @@ jobs:
         run: |
           npm ci
           npm run build
+          npm run check:i18n
 
       - name: Unit tests
         working-directory: src-tauri

@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: lts/*
+          cache: npm
+
+      - name: Install Rust stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev libssl-dev pkg-config
+
+      - name: Type-check and build the UI
+        run: |
+          npm ci
+          npm run build
+
+      - name: Unit tests
+        working-directory: src-tauri
+        run: cargo test --lib --locked
+
+      # Real protocol servers (OPC UA, MQTT, Modbus, CoAP, REST) on loopback.
+      - name: Integration tests
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r tools/requirements.txt
+          for t in modbus rest coap mqtt server; do
+            "$RUNNER_TEMP/venv/bin/python" tools/test_$t.py > "$RUNNER_TEMP/$t.log" 2>&1 &
+          done
+          sleep 10
+          cd src-tauri
+          cargo test --lib --locked -- --ignored --nocapture --test-threads=1 || { tail -n 30 "$RUNNER_TEMP"/*.log; exit 1; }

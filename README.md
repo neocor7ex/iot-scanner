@@ -1,63 +1,99 @@
-# IoT Scanner (iot-scanner)
+# IoT Scanner
 
-Cross-platform IoT/OT scanner & client (OPC UA, MQTT, Modbus TCP, REST/HTTP, CoAP, BACnet/IP, SSDP) built with Rust and Tauri.
+[![CI](https://github.com/neocor7ex/iot-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/neocor7ex/iot-scanner/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-## Platform yang didukung
+**English** | [Bahasa Indonesia](README.id.md)
 
-| OS | Arsitektur | Versi minimum | Paket |
-|---|---|---|---|
-| Windows | x86-64 | Windows 10 / 11 | `.msi`, `-setup.exe` (disarankan), `.exe` portabel |
-| Ubuntu | x86-64 | 22.04 LTS | `.deb`, `.AppImage` |
-| Ubuntu | arm64 | 22.04 LTS | `.deb` |
-| Raspberry Pi OS | arm64 | Bookworm **64-bit** | `.deb` (arm64) |
+One desktop app to find, identify and talk to industrial and IoT devices. It replaces a pile of single-protocol tools when commissioning, troubleshooting or auditing an OT network.
 
-Tidak didukung: Raspberry Pi OS 32-bit (armhf), Raspberry Pi OS Bullseye, Ubuntu 20.04 (tidak ada WebKitGTK 4.1).
+![Network scan results](docs/discovery.png)
 
-### Catatan per platform
+<sub>Screenshots use sample data and documentation-only IP addresses. The interface is currently in Indonesian.</sub>
 
-- **Windows**: installer (`.msi` / `-setup.exe`) otomatis memasang WebView2 bila belum ada; `.exe` portabel membutuhkan WebView2 yang sudah terpasang. Saat pertama kali dijalankan, izinkan aplikasi di Windows Defender Firewall (jaringan **Private**) agar balasan SSDP, BACnet Who-Is, dan CoAP multicast bisa diterima.
-- **Ubuntu / Raspberry Pi OS**: pasang dengan `sudo apt install ./iot-scanner_*.deb` agar dependensi WebKitGTK ikut terpasang. Binary portabel (`iot-scanner-linux-*`) membutuhkan `libwebkit2gtk-4.1-0` sudah terpasang.
-- **Raspberry Pi**: gunakan image *Raspberry Pi OS (64-bit)*. Cek dengan `dpkg --print-architecture` — hasilnya harus `arm64`. Jangan membuild dari source di Pi ber-RAM ≤ 2 GB; gunakan paket dari GitHub Releases.
-- Di Linux, aplikasi otomatis menyetel `WEBKIT_DISABLE_DMABUF_RENDERER=1` untuk menghindari jendela putih/kosong (Wayland, NVIDIA, GPU Raspberry Pi). Setel variabel itu ke `0` bila ingin akselerasi DMA-BUF.
+## What it does
 
-## One-Click Launch
+| Protocol | Capabilities |
+|---|---|
+| **OPC UA** | Endpoint discovery, browse, read, live monitoring via subscriptions, write with confirmation, Sign / SignAndEncrypt |
+| **MQTT 3.1.1** | Connect (TCP/TLS), subscribe, publish, live topic view, broker check for anonymous access |
+| **Modbus TCP** | Read coils, inputs and registers (FC 01–04), device identification (FC 43), unit ID scan. Read-only by design |
+| **REST / HTTP** | Request builder, authentication, common IoT endpoint probe |
+| **CoAP** | GET / PUT / POST / DELETE, resource discovery, multicast discovery |
+| **Discovery** | TCP scan with protocol fingerprinting, BACnet/IP Who-Is, SSDP / UPnP |
 
-Klik langsung file launcher di folder utama sesuai OS:
+The scanner identifies services from **what they answer**, not just the port number. A Modbus device on port 5020 is reported as Modbus; an open port that cannot be confirmed is marked as unverified.
 
-- **Windows**: `IoT-Scanner.bat`
-- **Ubuntu / Raspberry Pi OS**: `IoT-Scanner.desktop` (atau `IoT-Scanner.sh`)
+<details>
+<summary>More screenshots</summary>
 
-> **Catatan pertama kali di Linux** (jika folder disalin dari Windows/NTFS): beri izin eksekusi sekali lewat terminal:
-> `chmod +x IoT-Scanner.sh IoT-Scanner.desktop`
-> (di Ubuntu/GNOME, klik kanan `IoT-Scanner.desktop` lalu pilih **Allow Launching**).
+**MQTT live topics**
+![MQTT client](docs/mqtt.png)
 
-Launcher otomatis mendeteksi dan menjalankan binary release yang sudah ada (misalnya dari GitHub Releases / Actions) tanpa perlu Rust/Node.js:
-- **Windows**: `iot-scanner.exe` atau `iot-scanner-windows-x64.exe` di folder utama / `bin/` / `bin/windows/`, `src-tauri/target/release/`, atau hasil install `.msi` / `-setup.exe`.
-- **Linux**: `iot-scanner`, `iot-scanner-linux-x64`, `iot-scanner-linux-arm64`, atau `*.AppImage` di folder utama / `bin/` / `bin/linux/`, `src-tauri/target/release/`, atau paket `.deb` yang sudah terinstall.
+**OPC UA address space**
+![OPC UA client](docs/opcua.png)
 
-> Launcher menjalankan binary yang ditemukan di folder tersebut. Hanya gunakan binary dari sumber resmi (GitHub Releases proyek ini).
+</details>
 
-Jika binary release belum ditemukan, launcher otomatis menyiapkan dependensi dan menjalankan `tauri dev`. Tambahkan argumen `--build` untuk membuild versi release atau `--dev` untuk memaksa mode development.
+## Engineering highlights
 
-## Keamanan
+- **Fast but gentle scanning.** Connection attempts and fingerprinting have separate concurrency limits, and ports are spread across hosts so a single PLC is not flooded. A 256-address, 6-port loopback scan went from 6.4 s to 3.4 s.
+- **Near-zero idle cost.** Idle CPU went from about 15% to 0.3% of one core on a Windows 11 laptop, measured across the app and its WebView2 processes.
+- **Bounded memory under load.** MQTT messages are pulled in batches from a capped buffer. The UI was exercised with a simulated 1,500 messages/s across 1,200 topics.
+- **Tested against real protocol servers.** Integration tests run the client code against live OPC UA, MQTT, Modbus, CoAP and HTTP servers in CI, not only against mocks.
+- **Cautious with equipment.** OPC UA writes and retained MQTT messages need confirmation. Unknown OPC UA server certificates are rejected until the user trusts them. Private keys stay in the user's own data folder.
 
-- **OPC UA**: kunci klien dan sertifikat disimpan di folder data user (`%LOCALAPPDATA%\iot-scanner\pki` di Windows, `~/.local/share/iot-scanner/pki` di Linux, izin 0700). Untuk endpoint Sign/SignAndEncrypt, sertifikat server yang belum dikenal **ditolak** sampai Anda mencentang *"Percayai sertifikat server ini"* atau memindahkan file `.der` dari `pki/rejected` ke `pki/trusted`.
-- **Write OPC UA** dan **MQTT publish dengan Retain** meminta konfirmasi sebelum dikirim. Modbus hanya baca (read-only).
-- Gunakan hanya pada jaringan/perangkat milik Anda atau yang Anda punya izin untuk mengujinya.
+## Architecture
 
-## Pengembangan
-
-```powershell
-npm ci
-npm run tauri dev
+```text
+React + TypeScript UI  ──(Tauri IPC, strict CSP)──►  Rust backend (Tokio)
+                                                     ├─ opc.rs        OPC UA client and scanner
+                                                     ├─ mqtt.rs       MQTT session, buffer, broker check
+                                                     ├─ modbus.rs     Modbus TCP reader and scanner
+                                                     ├─ coap.rs       CoAP client
+                                                     ├─ rest.rs       HTTP client and probe
+                                                     └─ discovery.rs  TCP scan engine, BACnet, SSDP
 ```
 
-Build release (menghasilkan `.exe`, `-setup.exe`, dan `.msi`): `npm run tauri build`
+## Supported platforms
 
-Tes: `cargo test --lib` di `src-tauri/`. Tes integrasi membutuhkan server uji di `tools/` (lihat keterangan di tiap file), lalu `cargo test --lib -- --ignored --test-threads=1`.
+| OS | Architecture | Minimum version |
+|---|---|---|
+| Windows | x86-64 | Windows 10 / 11 |
+| Ubuntu | x86-64, arm64 | 22.04 LTS |
+| Raspberry Pi OS | arm64 (64-bit) | Bookworm |
 
-Rilis: push tag `v*` atau jalankan workflow secara manual. Push biasa ke `main` tidak menjalankan build.
+## Build from source
 
-## Recommended IDE Setup
+Requires [Node.js](https://nodejs.org), [Rust](https://rustup.rs) and the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
 
-- [VS Code](https://code.visualstudio.com/) + [Tauri](https://marketplace.visualstudio.com/items?itemName=tauri-apps.tauri-vscode) + [rust-analyzer](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer)
+```sh
+npm ci
+npm run tauri dev      # development
+npm run tauri build    # release build and installers
+```
+
+Tests:
+
+```sh
+cd src-tauri
+cargo test --lib
+```
+
+Integration tests need the servers in `tools/`: run `pip install -r tools/requirements.txt`, start each `tools/test_*.py`, then run `cargo test --lib -- --ignored --test-threads=1`.
+
+## Project status
+
+Version 0.1.0. Verified on Windows 11 and against software protocol servers. It has **not yet been validated on physical PLCs**, so try it on a test bench before using it near production equipment.
+
+## Responsible use
+
+Scan only networks and devices you own or have written permission to test.
+
+## Author and contact
+
+Created and maintained by [neocor7ex](https://github.com/neocor7ex). For questions, bug reports or work inquiries, please [open an issue](https://github.com/neocor7ex/iot-scanner/issues).
+
+## License
+
+[Apache License 2.0](LICENSE). If you redistribute this project or a derivative, keep the [NOTICE](NOTICE) file.
